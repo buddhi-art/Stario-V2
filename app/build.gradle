@@ -77,7 +77,8 @@ android {
                            'src/main/res/media',
                            'src/main/res/weather',
                            'src/main/res/glance',
-                           'src/main/res/calendar']
+                           'src/main/res/calendar',
+                           'src/main/res/control_panel']
             }
         }
     }
@@ -122,12 +123,15 @@ dependencies {
     // Transitive dependencies
     // noinspection KtxExtensionAvailable
     implementation 'androidx.activity:activity:1.11.0'
+    implementation 'androidx.activity:activity-compose:1.11.0'
     implementation 'androidx.annotation:annotation:1.9.1'
     implementation 'androidx.appcompat:appcompat-resources:1.7.1'
     implementation 'androidx.appcompat:appcompat:1.7.1'
     implementation 'androidx.asynclayoutinflater:asynclayoutinflater:1.1.0'
+    implementation 'androidx.compose.animation:animation:1.9.4'
     implementation 'androidx.compose.animation:animation-core:1.9.4'
     implementation 'androidx.compose.foundation:foundation:1.9.4'
+    implementation 'androidx.compose.material:material-icons-extended:1.7.8'
     implementation 'androidx.compose.runtime:runtime:1.9.4'
     implementation 'androidx.compose.ui:ui-graphics:1.9.4'
     implementation 'androidx.compose.ui:ui-unit:1.9.4'
@@ -137,6 +141,8 @@ dependencies {
     // noinspection KtxExtensionAvailable
     implementation 'androidx.core:core:1.17.0'
     implementation 'androidx.customview:customview:1.2.0'
+    implementation 'androidx.datastore:datastore:1.1.7'
+    implementation 'androidx.datastore:datastore-preferences:1.1.7'
     // noinspection KtxExtensionAvailable
     implementation 'androidx.dynamicanimation:dynamicanimation:1.1.0'
     // noinspection KtxExtensionAvailable
@@ -144,6 +150,7 @@ dependencies {
     implementation 'androidx.interpolator:interpolator:1.0.0'
     implementation 'androidx.lifecycle:lifecycle-common:2.9.4'
     implementation 'androidx.lifecycle:lifecycle-process:2.9.4'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.9.4'
     implementation 'androidx.localbroadcastmanager:localbroadcastmanager:1.1.0'
     // noinspection KtxExtensionAvailable
     implementation 'androidx.palette:palette:1.0.0'
@@ -177,6 +184,8 @@ dependencies {
     implementation 'jp.wasabeef:glide-transformations:4.3.0'
 
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
+    implementation 'com.github.topjohnwu.libsu:core:6.0.0'
     implementation 'org.jetbrains:annotations:26.0.2-1'
 
     debugImplementation 'com.prof18.rssparser:rssparser-android-debug:6.1.1'

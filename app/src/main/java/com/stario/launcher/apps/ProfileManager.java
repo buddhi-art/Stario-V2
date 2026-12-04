@@ -50,6 +50,7 @@ public final class ProfileManager {
     private static ProfileManager instance = null;
     private static UserHandle owner;
 
+    private final Stario stario;
     private final Map<UserHandle, ProfileApplicationManager> profilesMap;
     private final List<ProfileApplicationManager> profilesList;
     private final List<LauncherProfileListener> listeners;
@@ -61,6 +62,7 @@ public final class ProfileManager {
         // everything else to guarantee that the instance will be supplied.
         instance = this;
 
+        this.stario = stario;
         this.iconPacks = IconPackManager.from(stario, this::update);
         this.listeners = new CopyOnWriteArrayList<>();
         this.profilesList = new ArrayList<>();
@@ -280,6 +282,9 @@ public final class ProfileManager {
             if (application != null &&
                     icon != null && !icon.equals(application.getIcon())) {
                 application.icon = icon;
+                application.iconVersion++;
+                application.adaptiveBgColor = android.graphics.Color.TRANSPARENT;
+                com.stario.launcher.ui.icons.IconRenderCache.getInstance(stario).prebakeAsync(application);
 
                 notifyUpdate(packageName);
             }

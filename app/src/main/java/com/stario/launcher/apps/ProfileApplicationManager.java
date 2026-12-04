@@ -102,10 +102,16 @@ public final class ProfileApplicationManager {
                     return;
                 }
 
+                List<LauncherActivityInfo> activities = launcherApps != null
+                        ? launcherApps.getActivityList(packageName, handle) : Collections.emptyList();
                 ApplicationInfo applicationInfo = getApplicationInfo(packageName);
 
                 if (applicationInfo != null && applicationInfo.enabled) {
-                    addApplication(createApplication(applicationInfo));
+                    LauncherApplication app = createApplication(applicationInfo);
+                    if (!activities.isEmpty()) {
+                        app.componentName = activities.get(0).getComponentName();
+                    }
+                    addApplication(app);
                 }
             }
 
@@ -115,6 +121,8 @@ public final class ProfileApplicationManager {
                     return;
                 }
 
+                List<LauncherActivityInfo> activities = launcherApps != null
+                        ? launcherApps.getActivityList(packageName, handle) : Collections.emptyList();
                 ApplicationInfo applicationInfo = getApplicationInfo(packageName);
 
                 if (applicationInfo != null) {
@@ -125,10 +133,17 @@ public final class ProfileApplicationManager {
                             removeApplication(packageName);
                         } else {
                             application.info = applicationInfo;
+                            if (!activities.isEmpty()) {
+                                application.componentName = activities.get(0).getComponentName();
+                            }
                             updateApplication(application);
                         }
                     } else {
-                        addApplication(createApplication(applicationInfo));
+                        LauncherApplication app = createApplication(applicationInfo);
+                        if (!activities.isEmpty()) {
+                            app.componentName = activities.get(0).getComponentName();
+                        }
+                        addApplication(app);
                     }
                 } else {
                     removeApplication(packageName);
@@ -193,6 +208,7 @@ public final class ProfileApplicationManager {
             List<LauncherActivityInfo> activityInfoList =
                     launcherApps.getActivityList(null, handle);
 
+            Map<String, android.content.ComponentName> componentNames = new HashMap<>();
             List<ApplicationInfo> iconPackApps = new ArrayList<>();
             List<ApplicationInfo> otherApps = new ArrayList<>();
 
@@ -203,6 +219,8 @@ public final class ProfileApplicationManager {
                     continue;
                 }
 
+                componentNames.putIfAbsent(applicationInfo.packageName, activityInfo.getComponentName());
+
                 if (iconPacks.checkPackValidity(applicationInfo.packageName)) {
                     iconPackApps.add(applicationInfo);
                 } else {
@@ -212,7 +230,9 @@ public final class ProfileApplicationManager {
 
             for (ApplicationInfo appInfo : iconPackApps) {
                 if (!applicationMap.containsKey(appInfo.packageName)) {
-                    addApplication(createApplication(appInfo));
+                    LauncherApplication app = createApplication(appInfo);
+                    app.componentName = componentNames.get(appInfo.packageName);
+                    addApplication(app);
                 }
             }
 
@@ -226,7 +246,9 @@ public final class ProfileApplicationManager {
 
             for (ApplicationInfo appInfo : otherApps) {
                 if (!applicationMap.containsKey(appInfo.packageName)) {
-                    addApplication(createApplication(appInfo));
+                    LauncherApplication app = createApplication(appInfo);
+                    app.componentName = componentNames.get(appInfo.packageName);
+                    addApplication(app);
                 }
             }
         }

@@ -86,51 +86,6 @@ public class Weather extends GlanceDialogExtension {
     private static final int DAY = 0;
     private static final int NIGHT = 1;
     private static final int SUMMARY = 2;
-    private static final String LOCATION_API_IP_WILDCARD = "$";
-    private static final IpApiEntry[] LOCATION_APIS = new IpApiEntry[]{
-            new IpApiEntry("https://ip-api.com/json/$", new IpApiEntry.Callback[]{
-                    new IpApiEntry.Callback("lat") {
-                        @Override
-                        void assign(double value) {
-                            lat = value;
-                        }
-                    },
-                    new IpApiEntry.Callback("lon") {
-                        @Override
-                        void assign(double value) {
-                            lon = value;
-                        }
-                    }
-            }),
-            new IpApiEntry("https://freeipapi.com/api/json/$", new IpApiEntry.Callback[]{
-                    new IpApiEntry.Callback("latitude") {
-                        @Override
-                        void assign(double value) {
-                            lat = value;
-                        }
-                    },
-                    new IpApiEntry.Callback("longitude") {
-                        @Override
-                        void assign(double value) {
-                            lon = value;
-                        }
-                    }
-            }),
-            new IpApiEntry("https://ipapi.co/$/json/", new IpApiEntry.Callback[]{
-                    new IpApiEntry.Callback("latitude") {
-                        @Override
-                        void assign(double value) {
-                            lat = value;
-                        }
-                    },
-                    new IpApiEntry.Callback("longitude") {
-                        @Override
-                        void assign(double value) {
-                            lon = value;
-                        }
-                    }
-            })
-    };
     private static final HashMap<String, HashMap<Integer, Integer>> WEATHER_RESOURCES = new HashMap<>() {{
         put("clearsky", new HashMap<>() {{
             put(DAY, R.drawable.clear_day);
@@ -548,7 +503,7 @@ public class Weather extends GlanceDialogExtension {
                         lon = Double.longBitsToDouble(
                                 weatherPreferences.getLong(LONGITUDE_KEY, Long.MAX_VALUE));
                     } else {
-                        loadApproximatedLocation(Utils.getPublicIPAddress());
+                        return;
                     }
                 }
 
@@ -752,54 +707,6 @@ public class Weather extends GlanceDialogExtension {
         return summary != null ? summary : 0;
     }
 
-    private void loadApproximatedLocation(String ip) {
-        if (ip == null || ip.isBlank()) {
-            return;
-        }
-
-        String trimmedIp = ip.trim();
-
-        for (IpApiEntry entry : LOCATION_APIS) {
-            HttpURLConnection connection = null;
-
-            try {
-                connection = (HttpURLConnection)
-                        (new URL(entry.api.replace(LOCATION_API_IP_WILDCARD, trimmedIp)).openConnection());
-
-                connection.setReadTimeout(REQUEST_TIMEOUT);
-                connection.setConnectTimeout(REQUEST_TIMEOUT);
-                connection.setRequestMethod("GET");
-                connection.addRequestProperty("User-Agent", Utils.APP_USER_AGENT);
-                connection.addRequestProperty("Content-type", "application/json");
-
-                connection.connect();
-
-                int responseCode = connection.getResponseCode();
-                if (responseCode == HttpURLConnection.HTTP_OK) {
-                    try (InputStream inputStream = connection.getInputStream()) {
-                        JSONObject jsonObject = new JSONObject(Utils.readStream(inputStream));
-                        double[] parsedValues = new double[entry.callback.length];
-                        for (int i = 0; i < entry.callback.length; i++) {
-                            parsedValues[i] = jsonObject.getDouble(entry.callback[i].field);
-                        }
-                        for (int i = 0; i < entry.callback.length; i++) {
-                            entry.callback[i].assign(parsedValues[i]);
-                        }
-                        return;
-                    }
-                } else {
-                    Log.w(TAG, "getWeatherInfo: Server returned non-OK status: " + responseCode);
-                }
-            } catch (Exception exception) {
-                Log.e(TAG, "updateLocation: " + exception.getMessage());
-            } finally {
-                if (connection != null) {
-                    connection.disconnect();
-                }
-            }
-        }
-    }
-
     private JSONObject getWeatherInfo() {
         HttpURLConnection connection = null;
 
@@ -834,26 +741,6 @@ public class Weather extends GlanceDialogExtension {
             if (connection != null) {
                 connection.disconnect();
             }
-        }
-    }
-
-    private static class IpApiEntry {
-        private final String api;
-        private final Callback[] callback;
-
-        private IpApiEntry(@NonNull String api, @NonNull Callback[] callback) {
-            this.api = api;
-            this.callback = callback;
-        }
-
-        abstract static class Callback {
-            private final String field;
-
-            Callback(String field) {
-                this.field = field;
-            }
-
-            abstract void assign(double value);
         }
     }
 

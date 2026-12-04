@@ -58,6 +58,9 @@ public class PinnedAppsGroupDialog extends PersistentFullscreenDialog {
     private final ThemedActivity activity;
     private final HomeWatcher homeWatcher;
 
+    private final Lifecycle lifecycle;
+    private final DefaultLifecycleObserver lifecycleObserver;
+
     private RelativeLayout recyclerContainer;
     private RelativeLayout container;
     private int previousOrientation;
@@ -115,8 +118,8 @@ public class PinnedAppsGroupDialog extends PersistentFullscreenDialog {
         this.category = null;
         this.skip = 0;
 
-        Lifecycle lifecycle = activity.getLifecycle();
-        lifecycle.addObserver(new DefaultLifecycleObserver() {
+        this.lifecycle = activity.getLifecycle();
+        this.lifecycleObserver = new DefaultLifecycleObserver() {
             @Override
             public void onStop(@NonNull LifecycleOwner owner) {
                 dismiss(false);
@@ -124,11 +127,15 @@ public class PinnedAppsGroupDialog extends PersistentFullscreenDialog {
 
             @Override
             public void onDestroy(@NonNull LifecycleOwner owner) {
-                lifecycle.removeObserver(this);
+                detachLifecycleObserver();
             }
-        });
+        };
 
         homeWatcher.setOnHomePressedListener(this::dismiss);
+    }
+
+    private void detachLifecycleObserver() {
+        lifecycle.removeObserver(lifecycleObserver);
     }
 
     @Override
@@ -178,12 +185,18 @@ public class PinnedAppsGroupDialog extends PersistentFullscreenDialog {
     public void onAttachedToWindow() {
         super.onAttachedToWindow();
 
+        lifecycle.addObserver(lifecycleObserver);
         homeWatcher.startWatch();
     }
 
     @Override
     public void onDetachedFromWindow() {
         homeWatcher.stopWatch();
+        detachLifecycleObserver();
+
+        if (category != null) {
+            category.removeCategoryItemListener(categoryChangeListener);
+        }
 
         super.onDetachedFromWindow();
     }
@@ -228,9 +241,16 @@ public class PinnedAppsGroupDialog extends PersistentFullscreenDialog {
         int recyclerWidth = size * Measurements.dpToPx(ITEM_SIZE_DP)
                 + recycler.getPaddingLeft() + recycler.getPaddingRight();
 
+        int approximatedHeight = adapter.approximateRecyclerHeight();
+        if (approximatedHeight <= 0) {
+            int count = getItemCount();
+            int rows = Math.max(1, (count + size - 1) / size);
+            approximatedHeight = rows * Measurements.dpToPx(ITEM_SIZE_DP);
+        }
+
         int recyclerHeight = Math.min(
                 Measurements.dpToPx(Measurements.HEADER_SIZE_DP),
-                adapter.approximateRecyclerHeight()
+                approximatedHeight
         ) + recycler.getPaddingBottom() + recycler.getPaddingTop();
 
         ViewGroup.LayoutParams params = recycler.getLayoutParams();
@@ -338,14 +358,18 @@ public class PinnedAppsGroupDialog extends PersistentFullscreenDialog {
             window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
         }
 
-        UiUtils.post(() -> recyclerContainer.animate()
-                .scaleX(1)
-                .scaleY(1)
-                .alpha(1)
-                .setDuration(Animation.MEDIUM.getDuration())
-                .setUpdateListener(valueAnimator ->
-                        setDimmingFactor(valueAnimator.getAnimatedFraction()))
-                .setInterpolator(new DecelerateInterpolator(2.5f)));
+        UiUtils.post(() -> {
+            if (recyclerContainer != null && isShowing()) {
+                recyclerContainer.animate()
+                        .scaleX(1)
+                        .scaleY(1)
+                        .alpha(1)
+                        .setDuration(Animation.MEDIUM.getDuration())
+                        .setUpdateListener(valueAnimator ->
+                                setDimmingFactor(valueAnimator.getAnimatedFraction()))
+                        .setInterpolator(new DecelerateInterpolator(2.5f));
+            }
+        });
     }
 
     @Override

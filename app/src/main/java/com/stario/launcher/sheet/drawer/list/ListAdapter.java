@@ -19,6 +19,7 @@ package com.stario.launcher.sheet.drawer.list;
 
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
+import android.content.SharedPreferences;
 import android.os.Parcelable;
 import android.view.View;
 import android.widget.TextView;
@@ -29,6 +30,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.stario.launcher.apps.LauncherApplication;
 import com.stario.launcher.apps.ProfileApplicationManager;
 import com.stario.launcher.apps.interfaces.LauncherApplicationListener;
+import com.stario.launcher.preferences.Entry;
 import com.stario.launcher.preferences.Vibrations;
 import com.stario.launcher.sheet.drawer.RecyclerApplicationAdapter;
 import com.stario.launcher.themes.ThemedActivity;
@@ -39,8 +41,17 @@ import com.stario.launcher.ui.utils.animation.Animation;
 public class ListAdapter extends RecyclerApplicationAdapter
         implements FastScroller.OnPopupViewUpdate,
         FastScroller.OnPopupViewReset {
+    public static final String DRAWER_ICON_SIZE_DP = "com.stario.DRAWER_ICON_SIZE_DP";
+    public static final String DRAWER_SHOW_LABELS = "com.stario.DRAWER_SHOW_LABELS";
+    public static final int DEFAULT_ICON_SIZE_DP = 60;
+    public static final int MIN_ICON_SIZE_DP = 44;
+    public static final int MAX_ICON_SIZE_DP = 76;
+
+    private final SharedPreferences drawerPrefs;
+    private final SharedPreferences.OnSharedPreferenceChangeListener prefsListener;
     private final LauncherApplicationListener listener;
     private final ProfileApplicationManager applicationManager;
+    private Runnable onDrawerStyleChangedListener;
     private RecyclerView recyclerView;
     private int oldScrollerPosition;
 
@@ -49,6 +60,24 @@ public class ListAdapter extends RecyclerApplicationAdapter
 
         this.applicationManager = applicationManager;
         this.oldScrollerPosition = -1;
+        this.drawerPrefs = activity.getApplicationContext().getSharedPreferences(Entry.DRAWER);
+
+        applyDrawerPreferences();
+        this.prefsListener = (sharedPreferences, key) -> {
+            if (DRAWER_ICON_SIZE_DP.equals(key) || DRAWER_SHOW_LABELS.equals(key)) {
+                applyDrawerPreferences();
+                resetHolderHeight();
+                if (onDrawerStyleChangedListener != null) {
+                    onDrawerStyleChangedListener.run();
+                }
+                if (recyclerView != null) {
+                    recyclerView.post(() -> {
+                        notifyDataSetChanged();
+                        recyclerView.post(this::approximateRecyclerHeight);
+                    });
+                }
+            }
+        };
 
         listener = new LauncherApplicationListener() {
             @Override
@@ -180,12 +209,30 @@ public class ListAdapter extends RecyclerApplicationAdapter
         }
     }
 
+    private void applyDrawerPreferences() {
+        int sizeDp = Math.max(MIN_ICON_SIZE_DP, Math.min(MAX_ICON_SIZE_DP,
+                drawerPrefs.getInt(DRAWER_ICON_SIZE_DP, DEFAULT_ICON_SIZE_DP)));
+        boolean showLabels = drawerPrefs.getBoolean(DRAWER_SHOW_LABELS, true);
+        setIconSizeDp(sizeDp);
+        setLabelsVisible(showLabels);
+    }
+
+    public int getDrawerIconSizeDp() {
+        return Math.max(MIN_ICON_SIZE_DP, Math.min(MAX_ICON_SIZE_DP,
+                drawerPrefs.getInt(DRAWER_ICON_SIZE_DP, DEFAULT_ICON_SIZE_DP)));
+    }
+
+    public void setOnDrawerStyleChangedListener(Runnable listener) {
+        this.onDrawerStyleChangedListener = listener;
+    }
+
     @Override
     public void onAttachedToRecyclerView(@NonNull RecyclerView recyclerView) {
         super.onAttachedToRecyclerView(recyclerView);
 
         this.recyclerView = recyclerView;
 
+        drawerPrefs.registerOnSharedPreferenceChangeListener(prefsListener);
         if (listener != null) {
             applicationManager.addApplicationListener(listener);
         }
@@ -195,6 +242,7 @@ public class ListAdapter extends RecyclerApplicationAdapter
     public void onDetachedFromRecyclerView(@NonNull RecyclerView recyclerView) {
         super.onDetachedFromRecyclerView(recyclerView);
 
+        drawerPrefs.unregisterOnSharedPreferenceChangeListener(prefsListener);
         if (listener != null) {
             applicationManager.removeApplicationListener(listener);
         }

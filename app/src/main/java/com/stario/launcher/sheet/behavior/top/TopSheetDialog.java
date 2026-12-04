@@ -32,7 +32,7 @@ public class TopSheetDialog extends SheetDialog {
     private SheetCoordinator container;
 
     public TopSheetDialog(ThemedActivity activity, int themeResId) {
-        super(activity, themeResId);
+        super(activity, themeResId, false);
     }
 
     @Override

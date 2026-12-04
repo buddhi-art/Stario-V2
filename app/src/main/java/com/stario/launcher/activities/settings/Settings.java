@@ -50,10 +50,14 @@ import androidx.core.widget.NestedScrollView;
 import com.google.android.material.appbar.AppBarLayout;
 import com.google.android.material.appbar.CollapsingToolbarLayout;
 import com.google.android.material.materialswitch.MaterialSwitch;
+import com.google.android.material.slider.Slider;
 import com.stario.launcher.BuildConfig;
 import com.stario.launcher.R;
 import com.stario.launcher.Stario;
 import com.stario.launcher.activities.pages.PageManager;
+import com.stario.launcher.controlpanel.permissions.ControlPanelPermissions;
+import com.stario.launcher.controlpanel.permissions.PermissionChecklistState;
+import com.stario.launcher.controlpanel.ui.setup.ControlPanelSetupActivity;
 import com.stario.launcher.activities.settings.dialogs.HomeScreenDialog;
 import com.stario.launcher.activities.settings.dialogs.RootDialog;
 import com.stario.launcher.activities.settings.dialogs.hide.HideApplicationsDialog;
@@ -68,9 +72,11 @@ import com.stario.launcher.apps.ProfileApplicationManager;
 import com.stario.launcher.apps.ProfileManager;
 import com.stario.launcher.preferences.Entry;
 import com.stario.launcher.preferences.Vibrations;
+import com.stario.launcher.sheet.drawer.list.ListAdapter;
 import com.stario.launcher.sheet.drawer.search.SearchEngine;
 import com.stario.launcher.sheet.drawer.search.SearchFragment;
 import com.stario.launcher.sheet.drawer.search.recyclers.adapters.WebAdapter;
+import com.stario.launcher.sheet.drawer.search.recyclers.adapters.suggestions.AutosuggestAdapter;
 import com.stario.launcher.themes.ThemedActivity;
 import com.stario.launcher.ui.Measurements;
 import com.stario.launcher.ui.dialogs.DialogBackgroundDimmingController;
@@ -86,6 +92,7 @@ public class Settings extends ThemedActivity {
     private SharedPreferences searchPrefs;
     private SharedPreferences iconsPrefs;
     private SharedPreferences themePrefs;
+    private SharedPreferences drawerPrefs;
     private PowerManager powerManager;
     private boolean isBatterySaverOn;
     private Resources resources;
@@ -105,11 +112,14 @@ public class Settings extends ThemedActivity {
     private TextView iconPackName;
     private TextView hideCount;
     private TextView rootStatus;
+    private TextView controlPanelSetupStatus;
 
     // Misc
     private ObservableObject.OnSet<Integer> statusBarListener;
     private ObservableObject.OnSet<Integer> navBarListener;
     private ActivityResultLauncher<Intent> homeRoleLauncher;
+    private ActivityResultLauncher<String> exportRescueZipLauncher;
+    private RootDialog activeRootDialog;
     private BroadcastReceiver batterySaverReceiver;
 
     public Settings() {
@@ -144,6 +154,7 @@ public class Settings extends ThemedActivity {
         super.onResume();
 
         updateRootStatusSummary();
+        updateControlPanelSetupSummary();
     }
 
     @Override
@@ -181,6 +192,7 @@ public class Settings extends ThemedActivity {
         iconsPrefs = stario.getSharedPreferences(Entry.ICONS);
         searchPrefs = stario.getSharedPreferences(Entry.SEARCH);
         themePrefs = stario.getSharedPreferences(Entry.THEME);
+        drawerPrefs = stario.getSharedPreferences(Entry.DRAWER);
 
         powerManager = (PowerManager) getSystemService(ThemedActivity.POWER_SERVICE);
 
@@ -191,6 +203,18 @@ public class Settings extends ThemedActivity {
                         finishAfterTransition();
                     }
                 });
+
+        exportRescueZipLauncher = registerForActivityResult(
+                new ActivityResultContracts.CreateDocument("application/zip"),
+                uri -> {
+                    if (uri != null) {
+                        RootManager.getInstance(this).exportRescueZipToUriAsync(uri, res -> {
+                            if (activeRootDialog != null && !isDestroyed() && !isFinishing()) {
+                                activeRootDialog.notifyFeedback(res.message);
+                            }
+                        });
+                    }
+                });
     }
 
     private void initViews() {
@@ -199,6 +223,7 @@ public class Settings extends ThemedActivity {
         iconPackName = findViewById(R.id.pack_name);
         hideCount = findViewById(R.id.hidden_count);
         rootStatus = findViewById(R.id.root_status);
+        controlPanelSetupStatus = findViewById(R.id.control_panel_setup_status);
         lowSpecSwitch = findViewById(R.id.low_spec);
         searchEngineName = findViewById(R.id.engine_name);
         titleLandscape = findViewById(R.id.title_landscape);
@@ -316,6 +341,33 @@ public class Settings extends ThemedActivity {
                 }
             }
         });
+
+        // Drawer Icon Size Slider
+        TextView drawerSizeValue = findViewById(R.id.drawer_icon_size_value);
+        Slider drawerSizeSlider = findViewById(R.id.drawer_icon_size_slider);
+        drawerSizeSlider.setValueFrom(ListAdapter.MIN_ICON_SIZE_DP);
+        drawerSizeSlider.setValueTo(ListAdapter.MAX_ICON_SIZE_DP);
+        drawerSizeSlider.setStepSize(2f);
+        int currentDrawerSize = Math.max(ListAdapter.MIN_ICON_SIZE_DP,
+                Math.min(ListAdapter.MAX_ICON_SIZE_DP,
+                        drawerPrefs.getInt(ListAdapter.DRAWER_ICON_SIZE_DP, ListAdapter.DEFAULT_ICON_SIZE_DP)));
+        drawerSizeSlider.setValue(currentDrawerSize);
+        drawerSizeValue.setText(getString(R.string.drawer_icon_size_dp_format, currentDrawerSize));
+        drawerSizeSlider.addOnChangeListener((slider, value, fromUser) -> {
+            int dp = Math.round(value);
+            drawerSizeValue.setText(getString(R.string.drawer_icon_size_dp_format, dp));
+            if (fromUser) {
+                drawerPrefs.edit().putInt(ListAdapter.DRAWER_ICON_SIZE_DP, dp).apply();
+            }
+        });
+
+        // Drawer Show App Names Switch
+        setupSwitch(findViewById(R.id.drawer_labels), findViewById(R.id.drawer_labels_container),
+                drawerPrefs.getBoolean(ListAdapter.DRAWER_SHOW_LABELS, true),
+                (button, checked) ->
+                        drawerPrefs.edit()
+                                .putBoolean(ListAdapter.DRAWER_SHOW_LABELS, checked)
+                                .apply());
     }
 
     private void initDisplaySection() {
@@ -371,6 +423,33 @@ public class Settings extends ThemedActivity {
                 }
             }
         });
+
+        // Drawer Icon Size Slider
+        TextView drawerSizeValue = findViewById(R.id.drawer_icon_size_value);
+        Slider drawerSizeSlider = findViewById(R.id.drawer_icon_size_slider);
+        drawerSizeSlider.setValueFrom(ListAdapter.MIN_ICON_SIZE_DP);
+        drawerSizeSlider.setValueTo(ListAdapter.MAX_ICON_SIZE_DP);
+        drawerSizeSlider.setStepSize(2f);
+        int currentDrawerSize = Math.max(ListAdapter.MIN_ICON_SIZE_DP,
+                Math.min(ListAdapter.MAX_ICON_SIZE_DP,
+                        drawerPrefs.getInt(ListAdapter.DRAWER_ICON_SIZE_DP, ListAdapter.DEFAULT_ICON_SIZE_DP)));
+        drawerSizeSlider.setValue(currentDrawerSize);
+        drawerSizeValue.setText(getString(R.string.drawer_icon_size_dp_format, currentDrawerSize));
+        drawerSizeSlider.addOnChangeListener((slider, value, fromUser) -> {
+            int dp = Math.round(value);
+            drawerSizeValue.setText(getString(R.string.drawer_icon_size_dp_format, dp));
+            if (fromUser) {
+                drawerPrefs.edit().putInt(ListAdapter.DRAWER_ICON_SIZE_DP, dp).apply();
+            }
+        });
+
+        // Drawer Show App Names Switch
+        setupSwitch(findViewById(R.id.drawer_labels), findViewById(R.id.drawer_labels_container),
+                drawerPrefs.getBoolean(ListAdapter.DRAWER_SHOW_LABELS, true),
+                (button, checked) ->
+                        drawerPrefs.edit()
+                                .putBoolean(ListAdapter.DRAWER_SHOW_LABELS, checked)
+                                .apply());
     }
 
     private void initSearchSection() {
@@ -444,6 +523,14 @@ public class Settings extends ThemedActivity {
                         searchPrefs.edit()
                                 .putBoolean(SearchFragment.SEARCH_HIDDEN_APPS, checked)
                                 .apply());
+
+        // Online Search Suggestions (opt-in, off by default for privacy)
+        setupSwitch(findViewById(R.id.online_suggestions), findViewById(R.id.online_suggestions_container),
+                searchPrefs.getBoolean(AutosuggestAdapter.ONLINE_SUGGESTIONS, false),
+                (button, checked) ->
+                        searchPrefs.edit()
+                                .putBoolean(AutosuggestAdapter.ONLINE_SUGGESTIONS, checked)
+                                .apply());
     }
 
     private void initMiscSection() {
@@ -473,12 +560,15 @@ public class Settings extends ThemedActivity {
             public void onClick(View view) {
                 if (dialog == null) {
                     dialog = new RootDialog(Settings.this);
+                    dialog.setRescueExportRequester(() ->
+                            exportRescueZipLauncher.launch("stario_privapp_rescue.zip"));
 
                     dialog.setOnDismissListener(d -> {
                         updateRootStatusSummary();
                         showing = false;
                     });
                 }
+                activeRootDialog = dialog;
 
                 if (!showing) {
                     dialog.show();
@@ -487,13 +577,17 @@ public class Settings extends ThemedActivity {
             }
         });
 
+        findViewById(R.id.control_panel_setup).setOnClickListener(view ->
+                startActivity(new Intent(this, ControlPanelSetupActivity.class),
+                        ActivityOptions.makeSceneTransitionAnimation(this).toBundle()));
+
         findViewById(R.id.restart).setOnClickListener(view -> restart());
         findViewById(R.id.def_launcher).setOnClickListener(view -> requestDefaultLauncherRole());
     }
 
     private void initFooterLinks() {
         //noinspection SetTextI18n
-        ((TextView) findViewById(R.id.version)).setText(BuildConfig.VERSION_NAME + " • Răzvan Albu");
+        ((TextView) findViewById(R.id.version)).setText(BuildConfig.VERSION_NAME + " • Buddhi Raj Gautam");
 
         findViewById(R.id.about).setOnClickListener(view -> {
             Intent intent = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
@@ -520,9 +614,9 @@ public class Settings extends ThemedActivity {
             }
         });
 
-        setupUrlButton(R.id.github, "https://github.com/albu-razvan/Stario");
-        setupUrlButton(R.id.website, "https://www.razvanalbu.com");
-        setupUrlButton(R.id.discord, "https://discord.gg/WuVapMt9gY");
+        setupUrlButton(R.id.github, "https://github.com/buddhi-art/Stario-V2");
+        setupUrlButton(R.id.website, "https://github.com/buddhi-art");
+        setupUrlButton(R.id.discord, "mailto:buddhi.bit0658@balmikilincoln.edu.np");
     }
 
     // Helpers
@@ -613,6 +707,24 @@ public class Settings extends ThemedActivity {
         hideCount.setText(resources.getString(R.string.hidden_apps) + ": " + count);
     }
 
+    private void updateControlPanelSetupSummary() {
+        if (controlPanelSetupStatus == null) {
+            return;
+        }
+        PermissionChecklistState state = new ControlPanelPermissions(this).refresh();
+        if (state.getAllRequiredGranted()) {
+            controlPanelSetupStatus.setText(getString(
+                    R.string.control_panel_setup_ready,
+                    state.getGrantedCount(),
+                    state.getTotalCount()));
+        } else {
+            controlPanelSetupStatus.setText(getString(
+                    R.string.control_panel_setup_incomplete,
+                    state.getGrantedCount(),
+                    state.getTotalCount()));
+        }
+    }
+
     private void updateRootStatusSummary() {
         if (rootStatus == null) {
             return;
@@ -638,6 +750,8 @@ public class Settings extends ThemedActivity {
         }
         if (status.privilegedPermissionGranted) {
             rootStatus.setText(R.string.root_status_privileged);
+        } else if (status.moduleState == RootManager.ModuleState.AUTO_DISABLED_BOOTLOOP) {
+            rootStatus.setText(R.string.root_status_bootloop_guarded);
         } else if (status.moduleState == RootManager.ModuleState.PENDING_REBOOT_INSTALL) {
             rootStatus.setText(R.string.root_status_pending_reboot);
         } else if (status.moduleState == RootManager.ModuleState.PENDING_REBOOT_REMOVE) {

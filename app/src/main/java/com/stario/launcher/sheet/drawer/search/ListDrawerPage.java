@@ -22,6 +22,11 @@ import com.stario.launcher.ui.Measurements;
 
 public abstract class ListDrawerPage extends DrawerPage {
     protected int getColumnCount(int width) {
-        return Math.min(6, width / Measurements.dpToPx(90));
+        return getColumnCount(width, 60);
+    }
+
+    protected int getColumnCount(int width, int iconSizeDp) {
+        int cellWidthPx = Measurements.dpToPx(Math.max(68, iconSizeDp + 28));
+        return Math.max(3, Math.min(6, width / Math.max(1, cellWidthPx)));
     }
 }

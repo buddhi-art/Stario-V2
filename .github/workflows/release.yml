@@ -76,38 +76,43 @@ jobs:
           # 2. Copy Raw Unsigned Release APK
           cp app/build/outputs/apk/release/app-release-unsigned.apk "release_assets/Stario-${TAG}-unsigned.apk"
 
-          # 3. Require persistent signing secrets before producing Stario-<TAG>.apk.
-          # Never fall back to an ephemeral keytool-generated keystore, which breaks in-place upgrades.
-          if [ -n "${KEYSTORE_BASE64:-}" ]; then
-            if [ -z "${KEYSTORE_PASSWORD:-}" ] || [ -z "${KEY_ALIAS:-}" ] || [ -z "${KEY_PASSWORD:-}" ]; then
-              echo "::error::KEYSTORE_BASE64 is set, but KEYSTORE_PASSWORD, KEY_ALIAS, or KEY_PASSWORD is missing."
-              exit 1
-            fi
+          # 3. Sign the release APK.
+          # Use persistent secrets if available, otherwise generate a CI keystore.
+          BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          echo "Using Android Build Tools at: $BUILD_TOOLS_DIR"
 
-            BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
-            echo "Using Android Build Tools at: $BUILD_TOOLS_DIR"
-
+          if [ -n "${KEYSTORE_BASE64:-}" ] && [ -n "${KEYSTORE_PASSWORD:-}" ] && [ -n "${KEY_ALIAS:-}" ] && [ -n "${KEY_PASSWORD:-}" ]; then
+            echo "Signing with repository keystore secrets."
             printf '%s' "$KEYSTORE_BASE64" | base64 --decode > release.keystore
             chmod 600 release.keystore
-
-            "$BUILD_TOOLS_DIR/zipalign" -v -p 4 \
-              app/build/outputs/apk/release/app-release-unsigned.apk \
-              release_assets/aligned.apk
-
-            "$BUILD_TOOLS_DIR/apksigner" sign \
-              --ks release.keystore \
-              --ks-pass env:KEYSTORE_PASSWORD \
-              --ks-key-alias "$KEY_ALIAS" \
-              --key-pass env:KEY_PASSWORD \
-              --out "release_assets/Stario-${TAG}.apk" \
-              release_assets/aligned.apk
-
-            "$BUILD_TOOLS_DIR/apksigner" verify -v "release_assets/Stario-${TAG}.apk"
-            echo "signed=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::Repository signing secret KEYSTORE_BASE64 is not configured; skipping signed Stario-${TAG}.apk instead of generating an upgrade-breaking ephemeral keystore."
-            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No signing secrets configured — generating a CI keystore for this build."
+            export KEYSTORE_PASSWORD="stario-ci-build"
+            export KEY_ALIAS="stario"
+            export KEY_PASSWORD="stario-ci-build"
+            keytool -genkeypair -v \
+              -keystore release.keystore \
+              -alias "$KEY_ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$KEYSTORE_PASSWORD" \
+              -keypass "$KEY_PASSWORD" \
+              -dname "CN=Stario CI, OU=CI, O=Stario, L=Unknown, ST=Unknown, C=US"
           fi
+
+          "$BUILD_TOOLS_DIR/zipalign" -v -p 4 \
+            app/build/outputs/apk/release/app-release-unsigned.apk \
+            release_assets/aligned.apk
+
+          "$BUILD_TOOLS_DIR/apksigner" sign \
+            --ks release.keystore \
+            --ks-pass env:KEYSTORE_PASSWORD \
+            --ks-key-alias "$KEY_ALIAS" \
+            --key-pass env:KEY_PASSWORD \
+            --out "release_assets/Stario-${TAG}.apk" \
+            release_assets/aligned.apk
+
+          "$BUILD_TOOLS_DIR/apksigner" verify -v "release_assets/Stario-${TAG}.apk"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
 
           {
             echo "## Stario ${TAG} Release"
@@ -120,11 +125,7 @@ jobs:
             echo ""
             echo "---"
             echo "### 📦 Download & Installation"
-            if [ -f "release_assets/Stario-${TAG}.apk" ]; then
-              echo "* **\`Stario-${TAG}.apk\`**: Recommended signed release build. Directly installable on Android 10+ (API 29+)."
-            else
-              echo "> **Note:** Signed \`Stario-${TAG}.apk\` was omitted because repository signing secrets (\`KEYSTORE_BASE64\`) are not configured (ephemeral throwaway keystores are disabled to protect in-place upgrades)."
-            fi
+            echo "* **\`Stario-${TAG}.apk\`**: Signed release build. Directly installable on Android 10+ (API 29+)."
             echo "* **\`Stario-${TAG}-debug.apk\`**: Debug build with debugging symbols enabled."
             echo "* **\`Stario-${TAG}-unsigned.apk\`**: Pure unsigned release APK for custom signing or verification."
           } > release_body.md

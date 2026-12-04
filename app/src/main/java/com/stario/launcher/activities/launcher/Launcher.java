@@ -51,6 +51,8 @@ import com.stario.launcher.activities.launcher.widgets.glance.GlanceDialogExtens
 import com.stario.launcher.activities.launcher.widgets.glance.extensions.calendar.Calendar;
 import com.stario.launcher.activities.launcher.widgets.glance.extensions.media.Media;
 import com.stario.launcher.activities.launcher.widgets.glance.extensions.weather.Weather;
+import com.stario.launcher.activities.launcher.widgets.home.HomeAppPickerDialog;
+import com.stario.launcher.activities.launcher.widgets.home.HomeWorkspaceWidget;
 import com.stario.launcher.activities.launcher.widgets.pins.PinnedCategory;
 import com.stario.launcher.activities.settings.Settings;
 import com.stario.launcher.preferences.Vibrations;
@@ -85,6 +87,7 @@ public class Launcher extends ThemedActivity {
     private SheetsFocusController controller;
     private BroadcastReceiver killReceiver;
     private PinnedCategory pinnedCategory;
+    private HomeWorkspaceWidget homeWorkspaceWidget;
     private DynamicGridLayout container;
     private ClosingAnimationView main;
     private SearchWidget searchWidget;
@@ -129,7 +132,7 @@ public class Launcher extends ThemedActivity {
         });
 
         if (Utils.isMinimumSDK(Build.VERSION_CODES.TIRAMISU)) {
-            registerReceiver(killReceiver, new IntentFilter(ACTION_KILL_TASK), RECEIVER_EXPORTED);
+            registerReceiver(killReceiver, new IntentFilter(ACTION_KILL_TASK), RECEIVER_NOT_EXPORTED);
         } else {
             //noinspection UnspecifiedRegisterReceiverFlag
             registerReceiver(killReceiver, new IntentFilter(ACTION_KILL_TASK));
@@ -216,6 +219,7 @@ public class Launcher extends ThemedActivity {
 
         LauncherSheets.attach(this, this::animateSheet);
         attachPinnedCategory(container);
+        attachHomeWorkspace(container);
         attachGlance(container);
         attachSearch(container);
         attachClock(container);
@@ -310,6 +314,11 @@ public class Launcher extends ThemedActivity {
         );
     }
 
+    private void attachHomeWorkspace(DynamicGridLayout container) {
+        homeWorkspaceWidget = new HomeWorkspaceWidget(this);
+        homeWorkspaceWidget.attach(container);
+    }
+
     private void attachClock(DynamicGridLayout container) {
         clockWidget = new ClockWidget(this);
         clockWidget.attach(container);
@@ -389,6 +398,20 @@ public class Launcher extends ThemedActivity {
                 view -> view.post(() -> {
                     setRearrangeable(true);
                     menu.dismiss();
+                })));
+
+        menu.add(new PopupMenu.Item(resources.getString(R.string.add_apps_to_home),
+                ResourcesCompat.getDrawable(resources, R.drawable.ic_add, activity.getTheme()),
+                view -> view.post(() -> {
+                    menu.dismiss();
+                    HomeAppPickerDialog.showAddAppsToHome(activity);
+                })));
+
+        menu.add(new PopupMenu.Item(resources.getString(R.string.create_folder),
+                ResourcesCompat.getDrawable(resources, R.drawable.ic_category, activity.getTheme()),
+                view -> view.post(() -> {
+                    menu.dismiss();
+                    HomeAppPickerDialog.showCreateFolder(activity, null);
                 })));
 
         menu.add(new PopupMenu.Item(resources.getString(R.string.wallpaper),
@@ -482,6 +505,9 @@ public class Launcher extends ThemedActivity {
         cancelControllerSprings();
 
         pinnedCategory.detach();
+        if (homeWorkspaceWidget != null) {
+            homeWorkspaceWidget.detach();
+        }
         searchWidget.detach();
         clockWidget.detach();
 
@@ -530,12 +556,11 @@ public class Launcher extends ThemedActivity {
         AppTransitionManager.getInstance().syncRemoteReturnRegistration(this, container);
 
         View root = getRoot();
+        root.animate().cancel();
         root.setVisibility(View.VISIBLE);
-        root.animate()
-                .alpha(1f)
-                .scaleY(1f)
-                .scaleX(1f)
-                .setDuration(Animation.SHORT.getDuration());
+        root.setAlpha(1f);
+        root.setScaleX(1f);
+        root.setScaleY(1f);
 
         BackGestureEventBus.getInstance().removeListener(backEventListener);
         backEventListener = null;
@@ -550,6 +575,11 @@ public class Launcher extends ThemedActivity {
         }
     }
 
+    @androidx.annotation.Nullable
+    public View getTransitionController() {
+        return controller;
+    }
+
     private void settleControllerToRest() {
         if (controller == null) {
             return;
@@ -557,11 +587,19 @@ public class Launcher extends ThemedActivity {
         controller.animate().cancel();
         controller.setVisibility(View.VISIBLE);
 
+        if (AppTransitionManager.getInstance().isRemoteReturnAnimating()) {
+            cancelControllerSprings();
+            controller.setAlpha(1f);
+            controller.setScaleX(1f);
+            controller.setScaleY(1f);
+            return;
+        }
+
         if (controller.getAlpha() < 1f) {
             controller.animate()
                     .alpha(1f)
-                    .setDuration(Animation.SHORT.getDuration())
-                    .setInterpolator(new DecelerateInterpolator(2f))
+                    .setDuration(210L)
+                    .setInterpolator(new DecelerateInterpolator(2.2f))
                     .start();
         }
 
@@ -569,12 +607,12 @@ public class Launcher extends ThemedActivity {
             cancelControllerSprings();
 
             controllerScaleXSpring = new SpringAnimation(controller, DynamicAnimation.SCALE_X, 1f);
-            controllerScaleXSpring.getSpring().setStiffness(380f);
-            controllerScaleXSpring.getSpring().setDampingRatio(SpringForce.DAMPING_RATIO_NO_BOUNCY);
+            controllerScaleXSpring.getSpring().setStiffness(320f);
+            controllerScaleXSpring.getSpring().setDampingRatio(0.86f);
 
             controllerScaleYSpring = new SpringAnimation(controller, DynamicAnimation.SCALE_Y, 1f);
-            controllerScaleYSpring.getSpring().setStiffness(380f);
-            controllerScaleYSpring.getSpring().setDampingRatio(SpringForce.DAMPING_RATIO_NO_BOUNCY);
+            controllerScaleYSpring.getSpring().setStiffness(320f);
+            controllerScaleYSpring.getSpring().setDampingRatio(0.86f);
 
             controllerScaleXSpring.start();
             controllerScaleYSpring.start();
@@ -649,10 +687,11 @@ public class Launcher extends ThemedActivity {
 
         cancelControllerSprings();
         controller.animate().cancel();
+        AppTransitionManager.getInstance().cancelActiveLaunchOverlay();
         if (!AppTransitionManager.getInstance().isRemoteReturnAnimating()) {
-            controller.setAlpha(0.85f);
-            controller.setScaleX(0.94f);
-            controller.setScaleY(0.94f);
+            controller.setAlpha(AppTransitionManager.HOME_RECESS_ALPHA);
+            controller.setScaleX(AppTransitionManager.HOME_RECESS_SCALE);
+            controller.setScaleY(AppTransitionManager.HOME_RECESS_SCALE);
         }
     }
 

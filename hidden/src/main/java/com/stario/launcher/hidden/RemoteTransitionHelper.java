@@ -23,6 +23,11 @@ import android.app.ActivityOptions;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.PixelFormat;
 import android.graphics.Point;
 import android.graphics.Rect;
 import android.os.Binder;
@@ -36,6 +41,7 @@ import android.os.Parcelable;
 import android.os.RemoteException;
 import android.util.Log;
 import android.view.Choreographer;
+import android.view.Surface;
 import android.view.SurfaceControl;
 import android.view.WindowManager;
 
@@ -45,6 +51,8 @@ import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -78,6 +86,9 @@ public final class RemoteTransitionHelper {
 
     private static final int PRIMARY_LAYER = 100;
     private static final int SECONDARY_LAYER = 50;
+    private static final int VEIL_RELATIVE_LAYER = 1;
+    private static final int VEIL_BUFFER_SIZE = 360;
+    private static final long ICON_CACHE_TTL_MS = 180_000L;
 
     private static boolean surfaceHiddenChecked = false;
     private static Method txSetCornerRadiusMethod;
@@ -85,7 +96,21 @@ public final class RemoteTransitionHelper {
     private static Method txSetMatrixMethod;
     private static Method txSetPositionMethod;
 
+    private static final Map<ComponentName, IconPayload> ICON_PAYLOAD_CACHE = new ConcurrentHashMap<>();
+    private static volatile IconPayload lastLaunchedPayload;
     private static volatile ActiveSurfaceAnimator activeAnimator;
+
+    private static final class IconPayload {
+        final Bitmap bitmap;
+        final int bgColor;
+        final long timestampMs;
+
+        IconPayload(Bitmap bitmap, int bgColor) {
+            this.bitmap = bitmap;
+            this.bgColor = bgColor;
+            this.timestampMs = System.currentTimeMillis();
+        }
+    }
 
     public interface TransitionProgressListener {
         void onTransitionStart(boolean isOpening);
@@ -125,6 +150,17 @@ public final class RemoteTransitionHelper {
                                                       Rect sourceBounds,
                                                       float startCornerRadiusPx,
                                                       TransitionProgressListener progressListener) {
+        return createLaunchOptions(context, sourceBounds, startCornerRadiusPx,
+                progressListener, null, null, Color.WHITE);
+    }
+
+    public static ActivityOptions createLaunchOptions(Context context,
+                                                      Rect sourceBounds,
+                                                      float startCornerRadiusPx,
+                                                      TransitionProgressListener progressListener,
+                                                      ComponentName targetComponent,
+                                                      Bitmap iconBitmap,
+                                                      int adaptiveBgColor) {
         if (context == null || sourceBounds == null || !hasPrivilegedPermission(context)) {
             return null;
         }
@@ -134,16 +170,26 @@ public final class RemoteTransitionHelper {
             return null;
         }
 
+        IconPayload payload = (iconBitmap != null && !iconBitmap.isRecycled())
+                ? new IconPayload(iconBitmap, adaptiveBgColor != Color.TRANSPARENT ? adaptiveBgColor : Color.WHITE)
+                : null;
+        if (payload != null) {
+            lastLaunchedPayload = payload;
+            if (targetComponent != null) {
+                ICON_PAYLOAD_CACHE.put(targetComponent, payload);
+            }
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             ActivityOptions transitionOptions = createRemoteTransitionOptions(
-                    context, safeBounds, startCornerRadiusPx, progressListener);
+                    context, safeBounds, startCornerRadiusPx, progressListener, payload);
             if (transitionOptions != null) {
                 return transitionOptions;
             }
         }
 
         return createRemoteAnimationOptions(
-                context, safeBounds, startCornerRadiusPx, true, null, progressListener);
+                context, safeBounds, startCornerRadiusPx, true, null, progressListener, payload);
     }
 
     public static boolean registerLauncherReturnAnimations(Activity activity,
@@ -159,7 +205,7 @@ public final class RemoteTransitionHelper {
             Object definition = definitionClass.getDeclaredConstructor().newInstance();
 
             Object returnAdapter = createRemoteAnimationAdapter(
-                    activity, null, 0f, false, resolver, progressListener);
+                    activity, null, 0f, false, resolver, progressListener, null);
             if (returnAdapter == null) {
                 return false;
             }
@@ -203,7 +249,8 @@ public final class RemoteTransitionHelper {
     private static ActivityOptions createRemoteTransitionOptions(Context context,
                                                                  Rect sourceBounds,
                                                                  float startCornerRadiusPx,
-                                                                 TransitionProgressListener listener) {
+                                                                 TransitionProgressListener listener,
+                                                                 IconPayload payload) {
         try {
             Class<?> remoteTransitionClass = Class.forName("android.window.RemoteTransition");
             Class<?> iRemoteTransitionClass = Class.forName("android.window.IRemoteTransition");
@@ -237,7 +284,7 @@ public final class RemoteTransitionHelper {
                     if (code == txStart) {
                         data.enforceInterface(descriptor);
                         Object[] args = readAidlParams(data, startParams);
-                        handleRemoteTransitionStart(context, args, sourceBounds, startCornerRadiusPx, listener);
+                        handleRemoteTransitionStart(context, args, sourceBounds, startCornerRadiusPx, listener, payload);
                         ackOnewayFallback(flags, reply);
                         return true;
                     } else if (code == txMerge && mergeParams != null) {
@@ -270,7 +317,7 @@ public final class RemoteTransitionHelper {
                 if ("asBinder".equals(name)) {
                     return binder;
                 } else if ("startAnimation".equals(name)) {
-                    handleRemoteTransitionStart(context, args, sourceBounds, startCornerRadiusPx, listener);
+                    handleRemoteTransitionStart(context, args, sourceBounds, startCornerRadiusPx, listener, payload);
                     return null;
                 } else if ("mergeAnimation".equals(name) || "takeOverAnimation".equals(name)) {
                     finishRemoteTransitionCallback(findLastInterfaceArg(args));
@@ -310,10 +357,11 @@ public final class RemoteTransitionHelper {
                                                                 float startCornerRadiusPx,
                                                                 boolean isOpening,
                                                                 ReturnTargetResolver resolver,
-                                                                TransitionProgressListener listener) {
+                                                                TransitionProgressListener listener,
+                                                                IconPayload payload) {
         try {
             Object adapter = createRemoteAnimationAdapter(
-                    context, sourceBounds, startCornerRadiusPx, isOpening, resolver, listener);
+                    context, sourceBounds, startCornerRadiusPx, isOpening, resolver, listener, payload);
             if (adapter == null) {
                 return null;
             }
@@ -331,7 +379,8 @@ public final class RemoteTransitionHelper {
                                                        float startCornerRadiusPx,
                                                        boolean isOpening,
                                                        ReturnTargetResolver resolver,
-                                                       TransitionProgressListener listener) throws Exception {
+                                                       TransitionProgressListener listener,
+                                                       IconPayload payload) throws Exception {
         Class<?> adapterClass = Class.forName("android.view.RemoteAnimationAdapter");
         Class<?> runnerClass = Class.forName("android.view.IRemoteAnimationRunner");
         Class<?> runnerStubClass = Class.forName("android.view.IRemoteAnimationRunner$Stub");
@@ -359,7 +408,7 @@ public final class RemoteTransitionHelper {
                     data.enforceInterface(descriptor);
                     Object[] args = readAidlParams(data, startParams);
                     handleRemoteAnimationStart(
-                            context, args, sourceBounds, startCornerRadiusPx, isOpening, resolver, listener);
+                            context, args, sourceBounds, startCornerRadiusPx, isOpening, resolver, listener, payload);
                     ackOnewayFallback(flags, reply);
                     return true;
                 } else if (code == txCancel) {
@@ -381,7 +430,7 @@ public final class RemoteTransitionHelper {
                 return binder;
             } else if ("onAnimationStart".equals(name)) {
                 handleRemoteAnimationStart(
-                        context, args, sourceBounds, startCornerRadiusPx, isOpening, resolver, listener);
+                        context, args, sourceBounds, startCornerRadiusPx, isOpening, resolver, listener, payload);
                 return null;
             } else if ("onAnimationCancelled".equals(name)) {
                 cancelActiveAnimatorOnMain();
@@ -413,7 +462,8 @@ public final class RemoteTransitionHelper {
                                                     Object[] args,
                                                     Rect sourceBounds,
                                                     float startCornerRadiusPx,
-                                                    TransitionProgressListener listener) {
+                                                    TransitionProgressListener listener,
+                                                    IconPayload payload) {
         Object info = null;
         SurfaceControl.Transaction startTx = null;
         Object finishCb = null;
@@ -529,6 +579,7 @@ public final class RemoteTransitionHelper {
                         rootOffset,
                         sourceBounds,
                         startCornerRadiusPx,
+                        payload,
                         listener,
                         () -> finishRemoteTransitionCallback(finalFinishCb)
                 );
@@ -545,7 +596,8 @@ public final class RemoteTransitionHelper {
                                                    float startCornerRadiusPx,
                                                    boolean isOpening,
                                                    ReturnTargetResolver resolver,
-                                                   TransitionProgressListener listener) {
+                                                   TransitionProgressListener listener,
+                                                   IconPayload explicitPayload) {
         Object[] apps = null;
         Object finishCb = null;
 
@@ -627,6 +679,7 @@ public final class RemoteTransitionHelper {
                             new Point(0, 0),
                             fixedSourceBounds,
                             startCornerRadiusPx,
+                            explicitPayload,
                             listener,
                             () -> finishRemoteAnimationCallback(finalFinishCb)
                     );
@@ -646,6 +699,18 @@ public final class RemoteTransitionHelper {
                         return;
                     }
 
+                    IconPayload returnPayload = explicitPayload;
+                    if (returnPayload == null && resolvedComponent != null) {
+                        returnPayload = ICON_PAYLOAD_CACHE.get(resolvedComponent);
+                    }
+                    if (returnPayload == null) {
+                        returnPayload = lastLaunchedPayload;
+                    }
+                    if (returnPayload != null
+                            && (System.currentTimeMillis() - returnPayload.timestampMs) > ICON_CACHE_TTL_MS) {
+                        returnPayload = null;
+                    }
+
                     float targetCorner = Math.min(targetRect.width(), targetRect.height()) * 0.28f;
                     startSurfaceSpring(
                             context,
@@ -657,6 +722,7 @@ public final class RemoteTransitionHelper {
                             new Point(0, 0),
                             targetRect,
                             targetCorner,
+                            returnPayload,
                             listener,
                             () -> finishRemoteAnimationCallback(finalFinishCb)
                     );
@@ -677,6 +743,7 @@ public final class RemoteTransitionHelper {
                                            Point rootOffset,
                                            Rect iconBounds,
                                            float iconCornerRadiusPx,
+                                           IconPayload iconPayload,
                                            TransitionProgressListener listener,
                                            Runnable onFinishedCallback) {
         cancelActiveAnimatorOnMain();
@@ -691,6 +758,7 @@ public final class RemoteTransitionHelper {
                 rootOffset,
                 iconBounds,
                 iconCornerRadiusPx,
+                iconPayload,
                 listener,
                 onFinishedCallback
         );
@@ -840,11 +908,15 @@ public final class RemoteTransitionHelper {
         final Point rootOffset;
         final Rect iconBounds;
         final float iconCornerRadiusPx;
+        final IconPayload iconPayload;
         final TransitionProgressListener listener;
         final Runnable onFinishedCallback;
         final AtomicBoolean finished = new AtomicBoolean(false);
         final Runnable watchdog;
 
+        SurfaceControl veilLeash;
+        int veilWidth;
+        int veilHeight;
         float position;
         float target;
         float velocity;
@@ -859,6 +931,7 @@ public final class RemoteTransitionHelper {
                               Point rootOffset,
                               Rect iconBounds,
                               float iconCornerRadiusPx,
+                              IconPayload iconPayload,
                               TransitionProgressListener listener,
                               Runnable onFinishedCallback) {
             this.context = context.getApplicationContext();
@@ -870,6 +943,7 @@ public final class RemoteTransitionHelper {
             this.rootOffset = new Point(rootOffset);
             this.iconBounds = new Rect(iconBounds);
             this.iconCornerRadiusPx = iconCornerRadiusPx;
+            this.iconPayload = iconPayload;
             this.listener = listener;
             this.onFinishedCallback = onFinishedCallback;
             this.position = isOpening ? 0f : 1f;
@@ -878,10 +952,64 @@ public final class RemoteTransitionHelper {
             this.watchdog = this::finish;
         }
 
+        private void setupIconVeilSurface() {
+            if (iconPayload == null || primaryLeash == null || !primaryLeash.isValid()) {
+                return;
+            }
+            if (iconPayload.bitmap == null || iconPayload.bitmap.isRecycled()) {
+                return;
+            }
+            try {
+                int fullW = Math.max(1, fullBounds.width());
+                int fullH = Math.max(1, fullBounds.height());
+                this.veilWidth = VEIL_BUFFER_SIZE;
+                this.veilHeight = Math.max(VEIL_BUFFER_SIZE,
+                        Math.round(VEIL_BUFFER_SIZE * ((float) fullH / fullW)));
+
+                SurfaceControl veil = new SurfaceControl.Builder()
+                        .setName("StarioIconVeil")
+                        .setParent(primaryLeash)
+                        .setBufferSize(veilWidth, veilHeight)
+                        .setFormat(PixelFormat.RGBA_8888)
+                        .setOpaque(false)
+                        .build();
+
+                Surface surface = new Surface(veil);
+                try {
+                    Canvas canvas = surface.lockHardwareCanvas();
+                    try {
+                        canvas.drawColor(0xFF000000 | iconPayload.bgColor);
+                        float drawSize = veilWidth * 0.62f;
+                        float cx = veilWidth * 0.5f;
+                        float cy = veilHeight * 0.5f;
+                        Rect src = new Rect(0, 0,
+                                iconPayload.bitmap.getWidth(), iconPayload.bitmap.getHeight());
+                        android.graphics.RectF dst = new android.graphics.RectF(
+                                cx - drawSize * 0.5f,
+                                cy - drawSize * 0.5f,
+                                cx + drawSize * 0.5f,
+                                cy + drawSize * 0.5f
+                        );
+                        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+                        canvas.drawBitmap(iconPayload.bitmap, src, dst, p);
+                    } finally {
+                        surface.unlockCanvasAndPost(canvas);
+                    }
+                } finally {
+                    surface.release();
+                }
+
+                this.veilLeash = veil;
+            } catch (Throwable ignored) {
+                this.veilLeash = null;
+            }
+        }
+
         void start() {
             if (listener != null) {
                 listener.onTransitionStart(isOpening);
             }
+            setupIconVeilSurface();
             MAIN_HANDLER.postDelayed(watchdog, WATCHDOG_TIMEOUT_MS);
             applyFrame(position);
             Choreographer.getInstance().postFrameCallback(this);
@@ -932,16 +1060,51 @@ public final class RemoteTransitionHelper {
             float t = Math.max(0f, Math.min(1f, rawProgress));
             try (SurfaceControl.Transaction tx = new SurfaceControl.Transaction()) {
                 if (primaryLeash != null && primaryLeash.isValid()) {
-                    float alpha = isOpening
-                            ? Math.min(1f, t * 4.5f)
-                            : Math.min(1f, t * 3.5f);
+                    float appAlpha;
+                    if (veilLeash != null && veilLeash.isValid()) {
+                        appAlpha = isOpening
+                                ? 1f
+                                : Math.min(1f, t / 0.14f);
+                    } else {
+                        appAlpha = isOpening
+                                ? Math.min(1f, t * 4.5f)
+                                : Math.min(1f, t * 3.5f);
+                    }
                     applyMorphFrame(context, tx, primaryLeash, iconBounds, fullBounds,
-                            rootOffset, iconCornerRadiusPx, t, alpha);
+                            rootOffset, iconCornerRadiusPx, t, appAlpha);
+
+                    if (veilLeash != null && veilLeash.isValid()) {
+                        float veilAlpha;
+                        if (isOpening) {
+                            veilAlpha = t <= 0.20f ? 1f : Math.max(0f, 1f - (t - 0.20f) / 0.42f);
+                        } else {
+                            veilAlpha = t >= 0.52f ? 0f : Math.min(1f, (0.52f - t) / 0.30f);
+                        }
+
+                        int fullW = Math.max(1, fullBounds.width());
+                        int fullH = Math.max(1, fullBounds.height());
+                        float iconW = Math.max(1f, iconBounds.width());
+                        float iconH = Math.max(1f, iconBounds.height());
+                        float startCropH = Math.min(fullH, fullW * (iconH / iconW));
+                        float cropH = Math.max(1f, startCropH + (fullH - startCropH) * t);
+                        float cropTop = Math.max(0f, ((fullH - cropH) * 0.25f) * (1f - t));
+                        float veilDeltaY = (cropTop + cropH * 0.5f) - (fullH * 0.5f);
+
+                        float sx = (float) fullW / Math.max(1, veilWidth);
+                        float sy = (float) fullH / Math.max(1, veilHeight);
+                        applyPosition(tx, veilLeash, 0f, veilDeltaY);
+                        applyMatrix(tx, veilLeash, sx, sy);
+                        tx.setLayer(veilLeash, VEIL_RELATIVE_LAYER);
+                        tx.setAlpha(veilLeash, veilAlpha);
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            tx.setVisibility(veilLeash, veilAlpha > 0.005f);
+                        }
+                    }
                 }
 
                 if (secondaryLeash != null && secondaryLeash.isValid() && secondaryBounds != null) {
-                    float bgScale = 1f - 0.05f * t;
-                    float bgAlpha = 1f - 0.15f * t;
+                    float bgScale = 1f - 0.065f * t;
+                    float bgAlpha = 1f - 0.18f * t;
                     int bw = secondaryBounds.width();
                     int bh = secondaryBounds.height();
                     float txPos = (secondaryBounds.left - rootOffset.x) + bw * (1f - bgScale) * 0.5f;
@@ -972,7 +1135,16 @@ public final class RemoteTransitionHelper {
                 activeAnimator = null;
             }
 
+            final SurfaceControl staleVeil = veilLeash;
+            veilLeash = null;
             try (SurfaceControl.Transaction tx = new SurfaceControl.Transaction()) {
+                if (staleVeil != null && staleVeil.isValid()) {
+                    tx.setAlpha(staleVeil, 0f);
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        tx.setVisibility(staleVeil, false);
+                    }
+                    tx.reparent(staleVeil, null);
+                }
                 if (primaryLeash != null && primaryLeash.isValid()) {
                     if (isOpening) {
                         applyPosition(tx, primaryLeash,
@@ -995,6 +1167,13 @@ public final class RemoteTransitionHelper {
                 }
                 tx.apply();
             } catch (Throwable ignored) {
+            } finally {
+                if (staleVeil != null) {
+                    try {
+                        staleVeil.release();
+                    } catch (Throwable ignored) {
+                    }
+                }
             }
 
             if (listener != null) {
@@ -1010,6 +1189,23 @@ public final class RemoteTransitionHelper {
     private static Object instantiateRemoteTransition(Class<?> remoteTransitionClass,
                                                       Class<?> iRemoteTransitionClass,
                                                       Object proxy) {
+        try {
+            Class<?> appThreadClass = Class.forName("android.app.IApplicationThread");
+            Object appThread = null;
+            try {
+                Class<?> activityThreadClass = Class.forName("android.app.ActivityThread");
+                Object currentThread = activityThreadClass.getMethod("currentActivityThread").invoke(null);
+                if (currentThread != null) {
+                    appThread = activityThreadClass.getMethod("getApplicationThread").invoke(currentThread);
+                }
+            } catch (Throwable ignored) {
+            }
+            if (appThread != null) {
+                return remoteTransitionClass.getConstructor(iRemoteTransitionClass, appThreadClass, String.class)
+                        .newInstance(proxy, appThread, "StarioLaunch");
+            }
+        } catch (Throwable ignored) {
+        }
         try {
             return remoteTransitionClass.getConstructor(iRemoteTransitionClass).newInstance(proxy);
         } catch (Throwable ignored) {

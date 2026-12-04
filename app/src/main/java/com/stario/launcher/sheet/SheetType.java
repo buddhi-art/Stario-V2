@@ -27,6 +27,7 @@ import androidx.core.util.Pair;
 import com.stario.launcher.preferences.Entry;
 import com.stario.launcher.sheet.briefing.dialog.BriefingDialog;
 import com.stario.launcher.sheet.drawer.dialog.ApplicationsDialog;
+import com.stario.launcher.sheet.quicksettings.QuickSettingsDialog;
 import com.stario.launcher.sheet.widgets.dialog.WidgetsDialog;
 import com.stario.launcher.themes.ThemedActivity;
 
@@ -167,6 +168,15 @@ public enum SheetType {
             }
 
             type = SheetType.RIGHT_SHEET;
+        } else if (clazz == QuickSettingsDialog.class) {
+            if (writeToPreferences) {
+                preferences.edit()
+                        .putString(QuickSettingsDialog.class.getName(),
+                                SheetType.TOP_SHEET.toString())
+                        .apply();
+            }
+
+            type = SheetType.TOP_SHEET;
         }
 
         return type;

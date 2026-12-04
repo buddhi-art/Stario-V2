@@ -60,14 +60,24 @@ public class SharedElementTransition extends TransitionSet {
 
                 if (startingVisibilityForTransition != null) {
                     for (Pair<View, Integer> pair : startingVisibilityForTransition) {
-                        pair.first.setVisibility(pair.second);
+                        if (pair.first != null) {
+                            pair.first.setVisibility(pair.second);
+                        }
                     }
                 }
             }
 
             @Override
             public void onTransitionStart(@NonNull Transition transition) {
+                if (targets == null) {
+                    return;
+                }
+
                 for (View target : targets) {
+                    if (target == null) {
+                        continue;
+                    }
+
                     Set<Pair<View, Integer>> startingVisibilityForTransition =
                             startingVisibility.computeIfAbsent(transition, k -> new HashSet<>());
                     startingVisibilityForTransition.add(new Pair<>(target, target.getVisibility()));

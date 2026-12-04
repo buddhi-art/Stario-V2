@@ -17,12 +17,9 @@
 
 package com.stario.launcher.ui.icons;
 
-import android.content.BroadcastReceiver;
 import android.content.Context;
-import android.content.Intent;
-import android.content.IntentFilter;
-import android.content.SharedPreferences;
 import android.content.res.TypedArray;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorMatrix;
@@ -38,21 +35,13 @@ import android.view.View;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.core.content.res.ResourcesCompat;
-import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
 import com.stario.launcher.R;
-import com.stario.launcher.activities.settings.dialogs.icons.IconsDialog;
 import com.stario.launcher.apps.LauncherApplication;
-import com.stario.launcher.apps.ProfileManager;
-import com.stario.launcher.preferences.Entry;
 import com.stario.launcher.ui.Measurements;
 import com.stario.launcher.utils.Utils;
-import com.stario.launcher.utils.objects.ObjectDelegate;
 
-import java.io.Serializable;
-
-public class AdaptiveIconView extends View {
+public class AdaptiveIconView extends View implements IconRenderCache.AppearanceObserver {
     public static final String CORNER_RADIUS_ENTRY = "com.stario.CORNER_RADIUS";
     public static final float DEFAULT_CORNER_RADIUS = 1f;
     public static final float MAX_SCALE = 1.12f;
@@ -60,69 +49,52 @@ public class AdaptiveIconView extends View {
     private static final int MAX_SHADOW_SIZE = 5;
     private static final float BADGE_SIZE = 0.4f;
 
-    private ObjectDelegate<PathCornerTreatmentAlgorithm> pathAlgorithm;
-    private ProfileStateBinding profileStateBinding;
-    /// @noinspection deprecation
-    private LocalBroadcastManager localBroadcastManager;
-    private ColorMatrixColorFilter grayscaleFilter;
-    private BroadcastReceiver squircleReceiver;
-    private BroadcastReceiver radiusReceiver;
-    private ObjectDelegate<Drawable> icon;
-    private SharedPreferences preferences;
-    private ObjectDelegate<Float> radius;
+    private IconRenderCache renderCache;
+    private PathCornerTreatmentAlgorithm pathAlgorithm;
+    private float radius;
+
+    private LauncherApplication boundApplication;
+    private String appCacheKey;
+    private UserHandle boundProfile;
+    private int iconVersion;
+    private Drawable iconDrawable;
+    private Bitmap bakedBitmap;
+
     private boolean applyBadge;
-    private Drawable badge;
     private boolean sizeRestricted;
     private boolean looseClipping;
-    private boolean receiversRegistered;
-    private Paint shadowPaint;
+    private boolean observerRegistered;
     private Boolean grayscale;
     private boolean paused;
-    private Path path;
+
     private Rect clipRect;
     private int lastClipSize = -1;
+    private int customMaxIconSizePx = -1;
+
+    // Fallback drawing primitives used only for uncached raw Drawables (e.g., picker previews)
+    private Paint fallbackShadowPaint;
+    private ColorMatrixColorFilter fallbackGrayscaleFilter;
+    private Path fallbackPath;
 
     public AdaptiveIconView(Context context) {
         super(context);
-
         init(context, null);
     }
 
     public AdaptiveIconView(Context context, @Nullable AttributeSet attrs) {
         super(context, attrs);
-
         init(context, attrs);
     }
 
     public AdaptiveIconView(Context context, @Nullable AttributeSet attrs, int defStyleAttr) {
         super(context, attrs, defStyleAttr);
-
         init(context, attrs);
     }
 
     private void init(Context context, @Nullable AttributeSet attrs) {
-        this.preferences = context.getApplicationContext()
-                .getSharedPreferences(Entry.ICONS.toString(), Context.MODE_PRIVATE);
-        //noinspection deprecation
-        this.localBroadcastManager = LocalBroadcastManager.getInstance(context);
-        this.radiusReceiver = new BroadcastReceiver() {
-            @Override
-            public void onReceive(Context context, Intent intent) {
-                radius.setValue(intent.getFloatExtra(IconsDialog.EXTRA_CORNER_RADIUS, 1f));
-            }
-        };
-        this.squircleReceiver = new BroadcastReceiver() {
-            @Override
-            public void onReceive(Context context, Intent intent) {
-                Serializable serializable = intent.getSerializableExtra(IconsDialog.EXTRA_PATH_ALGORITHM);
-
-                if (serializable instanceof PathCornerTreatmentAlgorithm) {
-                    pathAlgorithm.setValue((PathCornerTreatmentAlgorithm) serializable);
-                } else {
-                    pathAlgorithm.setValue(PathCornerTreatmentAlgorithm.REGULAR);
-                }
-            }
-        };
+        this.renderCache = IconRenderCache.getInstance(context);
+        this.pathAlgorithm = renderCache.getPathAlgorithm();
+        this.radius = renderCache.getCornerRadius();
 
         if (attrs != null) {
             TypedArray attributes = context.getApplicationContext()
@@ -137,82 +109,35 @@ public class AdaptiveIconView extends View {
             looseClipping = true;
         }
 
-        this.path = new Path();
         this.clipRect = new Rect();
-        this.icon = new ObjectDelegate<>((o) -> {
-            lastClipSize = -1;
-            invalidate();
-        });
-        this.pathAlgorithm = new ObjectDelegate<>(
-                PathCornerTreatmentAlgorithm.fromIdentifier(
-                        preferences.getInt(PathCornerTreatmentAlgorithm.PATH_ALGORITHM_ENTRY,
-                                PathCornerTreatmentAlgorithm.DEFAULT_PATH_ALGORITHM_ENTRY)
-                ), (o) -> {
-            lastClipSize = -1;
-            requestLayout();
-        });
-        this.radius = new ObjectDelegate<>(
-                preferences.getFloat(CORNER_RADIUS_ENTRY,
-                        DEFAULT_CORNER_RADIUS), (o) -> {
-            lastClipSize = -1;
-            requestLayout();
-        });
-        this.badge = ResourcesCompat.getDrawable(context.getResources(),
-                R.drawable.ic_alternate_badge, context.getTheme());
-        if (this.badge != null) {
-            int intrinsicW = this.badge.getIntrinsicWidth();
-            int intrinsicH = this.badge.getIntrinsicHeight();
-            if (intrinsicW > 0 && intrinsicH > 0) {
-                this.badge.setBounds(0, 0, intrinsicW, intrinsicH);
-            }
-        }
-
-        ColorMatrix matrix = new ColorMatrix();
-        matrix.setSaturation(0);
-        this.grayscaleFilter = new ColorMatrixColorFilter(matrix);
-        this.profileStateBinding = null;
-        this.receiversRegistered = false;
+        this.observerRegistered = false;
         this.paused = false;
-
-        this.shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        shadowPaint.setColor(Color.TRANSPARENT);
-
-        setLayerType(LAYER_TYPE_HARDWARE, null);
+        this.applyBadge = false;
     }
 
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
 
-        if (!receiversRegistered) {
-            localBroadcastManager.registerReceiver(radiusReceiver,
-                    new IntentFilter(IconsDialog.INTENT_CHANGE_CORNER_RADIUS));
-            localBroadcastManager.registerReceiver(squircleReceiver,
-                    new IntentFilter(IconsDialog.INTENT_CHANGE_PATH_ALGORITHM));
-
-            if (profileStateBinding != null) {
-                localBroadcastManager.registerReceiver(profileStateBinding.receiver,
-                        profileStateBinding.filter);
-            }
-
-            receiversRegistered = true;
+        if (!observerRegistered) {
+            renderCache.registerObserver(this, boundProfile);
+            observerRegistered = true;
         }
 
-        if (profileStateBinding != null) {
-            paused = profileStateBinding.isPaused(getContext());
-            applyBadge = profileStateBinding.shouldApplyManagedBadge();
+        if (boundProfile != null) {
+            paused = renderCache.isProfilePaused(boundProfile);
+            applyBadge = !Utils.isMainProfile(boundProfile);
         }
 
-        PathCornerTreatmentAlgorithm currentPathCornerTreatmentAlgorithm = PathCornerTreatmentAlgorithm
-                .fromIdentifier(preferences.getInt(PathCornerTreatmentAlgorithm.PATH_ALGORITHM_ENTRY,
-                        PathCornerTreatmentAlgorithm.DEFAULT_PATH_ALGORITHM_ENTRY));
-        if (!pathAlgorithm.getValue().equals(currentPathCornerTreatmentAlgorithm)) {
-            this.pathAlgorithm.setValue(currentPathCornerTreatmentAlgorithm);
-        }
+        float currentRadius = renderCache.getCornerRadius();
+        PathCornerTreatmentAlgorithm currentAlgo = renderCache.getPathAlgorithm();
+        boolean appearanceChanged = Float.compare(radius, currentRadius) != 0 || pathAlgorithm != currentAlgo;
 
-        Float currentRadius = preferences.getFloat(CORNER_RADIUS_ENTRY, DEFAULT_CORNER_RADIUS);
-        if (!radius.getValue().equals(currentRadius)) {
-            this.radius.setValue(currentRadius);
+        this.radius = currentRadius;
+        this.pathAlgorithm = currentAlgo;
+
+        if (appearanceChanged || (appCacheKey != null && (bakedBitmap == null || bakedBitmap.isRecycled()))) {
+            refreshVisualState(true);
         }
     }
 
@@ -220,15 +145,33 @@ public class AdaptiveIconView extends View {
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
 
-        if (receiversRegistered) {
-            localBroadcastManager.unregisterReceiver(radiusReceiver);
-            localBroadcastManager.unregisterReceiver(squircleReceiver);
+        if (observerRegistered) {
+            renderCache.unregisterObserver(this);
+            observerRegistered = false;
+        }
+    }
 
-            if (profileStateBinding != null) {
-                localBroadcastManager.unregisterReceiver(profileStateBinding.receiver);
+    @Override
+    public void onIconAppearanceChanged(float cornerRadius, @NonNull PathCornerTreatmentAlgorithm algorithm) {
+        if (Float.compare(this.radius, cornerRadius) == 0 && this.pathAlgorithm == algorithm) {
+            return;
+        }
+
+        this.radius = cornerRadius;
+        this.pathAlgorithm = algorithm;
+        refreshVisualState(false);
+        invalidate();
+    }
+
+    @Override
+    public void onProfileAvailabilityChanged(@NonNull UserHandle handle, boolean available) {
+        if (handle.equals(boundProfile)) {
+            boolean newPaused = !available;
+            if (this.paused != newPaused) {
+                this.paused = newPaused;
+                refreshVisualState(false);
+                invalidate();
             }
-
-            receiversRegistered = false;
         }
     }
 
@@ -236,9 +179,23 @@ public class AdaptiveIconView extends View {
         return Measurements.dpToPx(60);
     }
 
+    public int getEffectiveMaxIconSize() {
+        return customMaxIconSizePx > 0 ? customMaxIconSizePx : getMaxIconSize();
+    }
+
+    public void setMaxIconSizePx(int maxSizePx) {
+        if (this.customMaxIconSizePx != maxSizePx) {
+            this.customMaxIconSizePx = maxSizePx;
+            this.lastClipSize = -1;
+            this.bakedBitmap = null;
+            requestLayout();
+            invalidate();
+        }
+    }
+
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-        int maxIconSize = getMaxIconSize();
+        int maxIconSize = getEffectiveMaxIconSize();
         int measuredWidth = MeasureSpec.getSize(widthMeasureSpec);
         int measuredHeight = MeasureSpec.getSize(heightMeasureSpec);
 
@@ -266,106 +223,125 @@ public class AdaptiveIconView extends View {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec);
     }
 
-    private void updateClipPath(int width, int height) {
-        if (pathAlgorithm.getValue() == PathCornerTreatmentAlgorithm.SQUIRCLE) {
-            createClipPathSquircle(width, height);
-        } else {
-            createClipPathRegular(width, height);
+    private void refreshVisualState(boolean forcePathRebuild) {
+        int size = lastClipSize > 0 ? lastClipSize : getMeasuredWidth();
+        if (size <= MAX_SHADOW_SIZE * 2 || iconDrawable == null) {
+            bakedBitmap = null;
+            return;
         }
-    }
 
-    //Thanks to Olga Nikolskaya https://medium.com/@nikolskayaolia/an-easy-way-to-implement-smooth-shapes-such-as-superellipse-and-squircle-into-a-user-interface-a5ba4e1139ed
-    //And the https://copyicon.com/generator/svg-squircle implementation in JavaScript
-    //Modified for the context of this project
-    private void createClipPathSquircle(int width, int height) {
-        float halfWidth = width / 2f;
-        float halfHeight = height / 2f;
-        float arc = Math.min(halfWidth, halfHeight) * (0.45f - (1f - radius.getValue()) * 0.45f);
+        boolean useGrayscale = paused || (grayscale != null && grayscale);
+        if (appCacheKey != null) {
+            bakedBitmap = renderCache.getOrBakeBitmap(
+                    appCacheKey,
+                    iconVersion,
+                    iconDrawable,
+                    size,
+                    pathAlgorithm,
+                    radius,
+                    useGrayscale,
+                    applyBadge,
+                    looseClipping
+            );
+            if (bakedBitmap != null) {
+                return;
+            }
+        }
 
-        path.reset();
-        path.moveTo(0, halfHeight);
+        // Fallback for non-application drawables (e.g. icon pack previews)
+        bakedBitmap = null;
+        int inset = size - MAX_SHADOW_SIZE * 2;
+        iconDrawable.setBounds(0, 0, inset, inset);
+        if (fallbackPath == null) {
+            fallbackPath = new Path();
+        }
+        IconRenderCache.buildClipPath(fallbackPath, inset, inset, pathAlgorithm, radius);
 
-        path.cubicTo(0, arc, arc, 0, halfWidth, 0);
-        path.cubicTo(width - arc, 0, width, arc, width, halfHeight);
-        path.cubicTo(width, height - arc, width - arc, height, halfWidth, height);
-        path.cubicTo(arc, height, 0, height - arc, 0, halfHeight);
-
-        path.close();
-    }
-
-    private void createClipPathRegular(int width, int height) {
-        float cornerRadius = radius.getValue() * width / 2f;
-
-        path.reset();
-        path.addRoundRect(0, 0, width, height,
-                cornerRadius, cornerRadius, Path.Direction.CW);
-        path.close();
+        if (fallbackShadowPaint == null) {
+            fallbackShadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            fallbackShadowPaint.setColor(Color.TRANSPARENT);
+        }
+        fallbackShadowPaint.setShadowLayer(
+                ((float) size / Math.max(1, getMaxIconSize())) * MAX_SHADOW_SIZE * 0.75f,
+                0f, 0f, Color.argb(100, 0, 0, 0)
+        );
     }
 
     public Drawable getIcon() {
-        return icon.getValue();
+        return iconDrawable;
     }
 
-    public void setApplication(LauncherApplication application) {
+    @Nullable
+    public LauncherApplication getApplication() {
+        return boundApplication;
+    }
+
+    public void setApplication(@Nullable LauncherApplication application) {
         if (application != null) {
-            setIcon(application.getIcon());
+            UserHandle profile = application.getProfile();
+            String nextKey = application.getInfo().packageName + ":" + profile.hashCode();
+            int nextVersion = application.getIconVersion();
+            Drawable nextDrawable = application.getIcon();
 
-            profileStateBinding = new ProfileStateBinding(
-                    new BroadcastReceiver() {
-                        @Override
-                        public void onReceive(Context context, Intent intent) {
-                            paused = !intent.getBooleanExtra(ProfileManager.PROFILE_AVAILABLE_EXTRA, true);
+            boolean sameBinding = nextKey.equals(this.appCacheKey)
+                    && this.iconVersion == nextVersion
+                    && this.iconDrawable == nextDrawable
+                    && this.boundApplication == application;
 
-                            post(() -> invalidate());
-                        }
-                    },
-                    new IntentFilter(ProfileManager
-                            .getProfileAvailabilityIntentAction(application.getProfile())),
-                    application.getProfile()
-            );
+            this.boundApplication = application;
+            this.appCacheKey = nextKey;
+            this.boundProfile = profile;
+            this.iconVersion = nextVersion;
+            this.iconDrawable = nextDrawable;
+            this.paused = renderCache.isProfilePaused(profile);
+            this.applyBadge = !Utils.isMainProfile(profile);
 
-            paused = profileStateBinding.isPaused(getContext());
-            applyBadge = profileStateBinding.shouldApplyManagedBadge();
+            if (observerRegistered) {
+                renderCache.ensureProfileReceiver(profile);
+            }
 
-            if (receiversRegistered) {
-                localBroadcastManager.registerReceiver(profileStateBinding.receiver,
-                        profileStateBinding.filter);
+            if (!sameBinding || bakedBitmap == null || bakedBitmap.isRecycled()) {
+                refreshVisualState(true);
+                if (getMeasuredWidth() <= 0 || getMeasuredHeight() <= 0) {
+                    requestLayout();
+                } else {
+                    invalidate();
+                }
             }
         } else {
             setIcon(null);
         }
     }
 
-    public void setIcon(Drawable icon) {
-        if (profileStateBinding != null) {
-            if (receiversRegistered) {
-                localBroadcastManager.unregisterReceiver(profileStateBinding.receiver);
-            }
-            profileStateBinding = null;
-        }
+    public void setIcon(@Nullable Drawable icon) {
+        this.boundApplication = null;
+        this.appCacheKey = null;
+        this.boundProfile = null;
+        this.iconVersion = 0;
+        this.paused = false;
+        this.applyBadge = false;
 
         if (icon != null && icon.getConstantState() != null) {
-            Drawable constantStateIcon = icon.getConstantState().newDrawable();
-
-            constantStateIcon.setBounds(MAX_SHADOW_SIZE, MAX_SHADOW_SIZE,
-                    getMeasuredWidth() - MAX_SHADOW_SIZE, getMeasuredHeight() - MAX_SHADOW_SIZE);
-
-            this.icon.setValue(constantStateIcon);
+            this.iconDrawable = icon.getConstantState().newDrawable();
         } else {
-            this.icon.setValue(null);
+            this.iconDrawable = icon;
         }
 
-        paused = false;
-        applyBadge = false;
-        lastClipSize = -1;
+        this.bakedBitmap = null;
+        refreshVisualState(true);
 
-        post(this::requestLayout);
+        if (getMeasuredWidth() <= 0 || getMeasuredHeight() <= 0) {
+            requestLayout();
+        } else {
+            invalidate();
+        }
     }
 
     @Override
     public void setClipBounds(Rect clipBounds) {
         if (clipBounds == null) {
             lastClipSize = -1;
+            bakedBitmap = null;
             super.setClipBounds(null);
             invalidate();
             return;
@@ -373,77 +349,78 @@ public class AdaptiveIconView extends View {
 
         int size = clipBounds.width();
         lastClipSize = size;
-
-        if (icon.getValue() != null) {
-            int inset = (size - MAX_SHADOW_SIZE * 2);
-
-            Drawable icon = this.icon.getValue();
-            if (icon != null) {
-                icon.setBounds(MAX_SHADOW_SIZE, MAX_SHADOW_SIZE,
-                        inset + MAX_SHADOW_SIZE, inset + MAX_SHADOW_SIZE);
-            }
-
-            updateClipPath(inset, inset);
-            shadowPaint.setShadowLayer(
-                    ((float) size / getMaxIconSize()) * MAX_SHADOW_SIZE * 0.75f,
-                    0, 0, Color.argb(100, 0, 0, 0)
-            );
-        }
+        refreshVisualState(true);
 
         super.setClipBounds(clipBounds);
         invalidate();
     }
 
     public void setLooseClipping(boolean value) {
-        this.looseClipping = value;
+        if (this.looseClipping != value) {
+            this.looseClipping = value;
+            refreshVisualState(true);
+            invalidate();
+        }
     }
 
     public void setSizeRestricted(boolean value) {
-        this.sizeRestricted = value;
+        if (this.sizeRestricted != value) {
+            this.sizeRestricted = value;
+            lastClipSize = -1;
+            requestLayout();
+        }
     }
 
     /**
      * If set, will override default application paused grayscale state.
      */
     public void setGrayscale(boolean value) {
-        this.grayscale = value;
-
-        post(this::invalidate);
+        if (this.grayscale == null || this.grayscale != value) {
+            this.grayscale = value;
+            refreshVisualState(false);
+            invalidate();
+        }
     }
 
     @Override
     public void draw(@NonNull Canvas canvas) {
+        Bitmap cached = this.bakedBitmap;
+        if (cached != null && !cached.isRecycled()) {
+            super.draw(canvas);
+            return;
+        }
+
+        if (iconDrawable == null || fallbackPath == null) {
+            super.draw(canvas);
+            return;
+        }
+
         int saveCount = canvas.save();
         canvas.translate(MAX_SHADOW_SIZE, MAX_SHADOW_SIZE);
 
-        Drawable iconDrawable = icon.getValue();
         if (!looseClipping || (iconDrawable instanceof AdaptiveIconDrawable)) {
-            canvas.drawPath(path, shadowPaint);
+            if (fallbackShadowPaint != null) {
+                canvas.drawPath(fallbackPath, fallbackShadowPaint);
+            }
 
             int clipSave = canvas.save();
-
-            canvas.clipPath(path);
-
+            canvas.clipPath(fallbackPath);
             super.draw(canvas);
             canvas.restoreToCount(clipSave);
         } else {
             super.draw(canvas);
         }
 
-        if (applyBadge && badge != null && iconDrawable != null) {
+        Drawable badge = applyBadge ? renderCache.getManagedBadgeDrawable() : null;
+        if (badge != null) {
             Rect iconBounds = iconDrawable.getBounds();
-
             int intrinsicW = badge.getIntrinsicWidth();
             if (intrinsicW > 0) {
                 float targetSize = iconBounds.width() * BADGE_SIZE;
                 float scale = targetSize / intrinsicW;
-
                 int save = canvas.save();
-
-                canvas.translate(iconBounds.right - targetSize,
-                        iconBounds.bottom - targetSize);
+                canvas.translate(iconBounds.right - targetSize, iconBounds.bottom - targetSize);
                 canvas.scale(scale, scale);
-
                 badge.draw(canvas);
                 canvas.restoreToCount(save);
             }
@@ -454,65 +431,54 @@ public class AdaptiveIconView extends View {
 
     @Override
     public void onDraw(@NonNull Canvas canvas) {
-        Drawable iconDrawable = this.icon.getValue();
+        Bitmap cached = this.bakedBitmap;
+        if (cached != null && !cached.isRecycled()) {
+            canvas.drawBitmap(cached, 0f, 0f, renderCache.getBitmapPaint());
+            return;
+        }
+
         if (iconDrawable != null) {
             boolean useGrayscale = paused || (grayscale != null && grayscale);
+            ColorMatrixColorFilter filter = useGrayscale ? getFallbackGrayscaleFilter() : null;
 
             if (iconDrawable instanceof AdaptiveIconDrawable) {
                 AdaptiveIconDrawable adaptiveIconDrawable = (AdaptiveIconDrawable) iconDrawable;
 
                 Drawable background = adaptiveIconDrawable.getBackground();
                 Drawable foreground = adaptiveIconDrawable.getForeground();
+                Rect bounds = iconDrawable.getBounds();
 
                 if (background != null) {
-                    if (useGrayscale) {
-                        background.setColorFilter(grayscaleFilter);
-                        background.draw(canvas);
-                        background.setColorFilter(null);
-                    } else {
-                        background.draw(canvas);
-                    }
+                    background.setBounds(bounds);
+                    drawWithFilter(canvas, background, filter);
                 }
-
                 if (foreground != null) {
-                    if (useGrayscale) {
-                        foreground.setColorFilter(grayscaleFilter);
-                        foreground.draw(canvas);
-                        foreground.setColorFilter(null);
-                    } else {
-                        foreground.draw(canvas);
-                    }
+                    foreground.setBounds(bounds);
+                    drawWithFilter(canvas, foreground, filter);
                 }
             } else {
-                if (useGrayscale) {
-                    iconDrawable.setColorFilter(grayscaleFilter);
-                    iconDrawable.draw(canvas);
-                    iconDrawable.setColorFilter(null);
-                } else {
-                    iconDrawable.draw(canvas);
-                }
+                drawWithFilter(canvas, iconDrawable, filter);
             }
         }
     }
 
-    public static class ProfileStateBinding {
-        public final BroadcastReceiver receiver;
-        public final IntentFilter filter;
-        private final UserHandle handle;
-
-        private ProfileStateBinding(BroadcastReceiver receiver,
-                                    IntentFilter filter, UserHandle handle) {
-            this.receiver = receiver;
-            this.handle = handle;
-            this.filter = filter;
+    private ColorMatrixColorFilter getFallbackGrayscaleFilter() {
+        if (fallbackGrayscaleFilter == null) {
+            ColorMatrix matrix = new ColorMatrix();
+            matrix.setSaturation(0f);
+            fallbackGrayscaleFilter = new ColorMatrixColorFilter(matrix);
         }
+        return fallbackGrayscaleFilter;
+    }
 
-        private boolean isPaused(Context context) {
-            return !Utils.isProfileAvailable(context, handle);
-        }
-
-        private boolean shouldApplyManagedBadge() {
-            return !Utils.isMainProfile(handle);
+    private static void drawWithFilter(@NonNull Canvas canvas, @NonNull Drawable drawable,
+                                       @Nullable ColorMatrixColorFilter filter) {
+        if (filter != null) {
+            drawable.setColorFilter(filter);
+            drawable.draw(canvas);
+            drawable.setColorFilter(null);
+        } else {
+            drawable.draw(canvas);
         }
     }
 }

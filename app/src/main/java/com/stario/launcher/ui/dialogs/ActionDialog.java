@@ -243,7 +243,9 @@ public abstract class ActionDialog extends BottomSheetDialog {
             window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
 
             window.setWindowAnimations(R.style.ActionDialogAnimations);
-            window.getDecorView().setVisibility(View.INVISIBLE);
+            View decorView = window.getDecorView();
+            decorView.setVisibility(View.VISIBLE);
+            decorView.setAlpha(0f);
 
             BottomSheetBehavior<?> behavior = getBehavior();
             behavior.setState(BottomSheetBehavior.STATE_HIDDEN);
@@ -251,9 +253,10 @@ public abstract class ActionDialog extends BottomSheetDialog {
 
         homeWatcher.startWatch();
 
-        if (root != null) {
-            root.post(() -> {
-                if (!isShowing() || !root.isAttachedToWindow()) {
+        View decorView = window != null ? window.getDecorView() : root;
+        if (root != null && decorView != null) {
+            decorView.post(() -> {
+                if (!isShowing() || window == null) {
                     return;
                 }
 
@@ -275,9 +278,11 @@ public abstract class ActionDialog extends BottomSheetDialog {
                     }
                 }
 
-                root.post(() -> {
-                    if (isShowing() && root.isAttachedToWindow() && window != null) {
-                        window.getDecorView().setVisibility(View.VISIBLE);
+                decorView.post(() -> {
+                    if (isShowing() && window != null) {
+                        View currentDecor = window.getDecorView();
+                        currentDecor.setVisibility(View.VISIBLE);
+                        currentDecor.setAlpha(1f);
 
                         getBehavior().setState(getDesiredInitialState());
                     }

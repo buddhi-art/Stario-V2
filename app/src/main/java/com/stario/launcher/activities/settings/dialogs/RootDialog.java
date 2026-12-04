@@ -47,6 +47,7 @@ public class RootDialog extends ActionDialog {
     private TextView permissionText;
     private TextView feedbackText;
     private TextView moduleStatusText;
+    private TextView backupStatusText;
     private TextView transitionsDesc;
 
     private View rootModeContainer;
@@ -60,7 +61,12 @@ public class RootDialog extends ActionDialog {
     private MaterialButton installBtn;
     private MaterialButton uninstallBtn;
     private MaterialButton rebootBtn;
+    private MaterialButton exportRescueBtn;
+    private MaterialButton restoreStockBtn;
+    private MaterialButton createBackupBtn;
+    private MaterialButton rollbackBtn;
 
+    private Runnable rescueExportRequester;
     private boolean rebootConfirmArmed;
     private boolean updatingUi;
     private boolean busy;
@@ -68,6 +74,15 @@ public class RootDialog extends ActionDialog {
 
     public RootDialog(@NonNull ThemedActivity activity) {
         super(activity);
+    }
+
+    public void setRescueExportRequester(@Nullable Runnable requester) {
+        this.rescueExportRequester = requester;
+    }
+
+    public void notifyFeedback(@Nullable String msg) {
+        showFeedback(msg);
+        refreshStatus();
     }
 
     @NonNull
@@ -84,6 +99,7 @@ public class RootDialog extends ActionDialog {
         permissionText = root.findViewById(R.id.root_permission_text);
         feedbackText = root.findViewById(R.id.root_feedback_text);
         moduleStatusText = root.findViewById(R.id.root_module_status);
+        backupStatusText = root.findViewById(R.id.root_backup_status);
         transitionsDesc = root.findViewById(R.id.root_transitions_desc);
 
         rootModeContainer = root.findViewById(R.id.root_mode_container);
@@ -97,6 +113,10 @@ public class RootDialog extends ActionDialog {
         installBtn = root.findViewById(R.id.root_install_module_btn);
         uninstallBtn = root.findViewById(R.id.root_uninstall_module_btn);
         rebootBtn = root.findViewById(R.id.root_reboot_btn);
+        exportRescueBtn = root.findViewById(R.id.root_export_rescue_btn);
+        restoreStockBtn = root.findViewById(R.id.root_restore_stock_btn);
+        createBackupBtn = root.findViewById(R.id.root_create_backup_btn);
+        rollbackBtn = root.findViewById(R.id.root_rollback_btn);
 
         initControls();
         return root;
@@ -215,6 +235,63 @@ public class RootDialog extends ActionDialog {
                 }
             });
         });
+
+        exportRescueBtn.setOnClickListener(v -> {
+            if (busy) {
+                return;
+            }
+            if (rescueExportRequester != null) {
+                rescueExportRequester.run();
+            }
+        });
+
+        createBackupBtn.setOnClickListener(v -> {
+            if (busy) {
+                return;
+            }
+            setBusy(true);
+            hideFeedback();
+            rootManager.createBackupAsync(result -> {
+                setBusy(false);
+                if (activity.isDestroyed() || activity.isFinishing()) {
+                    return;
+                }
+                showFeedback(result.message);
+                bindStatus(rootManager.getCachedStatus());
+            });
+        });
+
+        restoreStockBtn.setOnClickListener(v -> {
+            if (busy) {
+                return;
+            }
+            setBusy(true);
+            hideFeedback();
+            rootManager.restoreBackupAsync(false, result -> {
+                setBusy(false);
+                if (activity.isDestroyed() || activity.isFinishing()) {
+                    return;
+                }
+                showFeedback(result.message);
+                bindStatus(rootManager.getCachedStatus());
+            });
+        });
+
+        rollbackBtn.setOnClickListener(v -> {
+            if (busy) {
+                return;
+            }
+            setBusy(true);
+            hideFeedback();
+            rootManager.restoreBackupAsync(true, result -> {
+                setBusy(false);
+                if (activity.isDestroyed() || activity.isFinishing()) {
+                    return;
+                }
+                showFeedback(result.message);
+                bindStatus(rootManager.getCachedStatus());
+            });
+        });
     }
 
     @Override
@@ -258,6 +335,11 @@ public class RootDialog extends ActionDialog {
 
         if (privPerm) {
             summaryTitle.setText(R.string.root_status_privileged);
+        } else if (status != null && status.moduleState == RootManager.ModuleState.AUTO_DISABLED_BOOTLOOP) {
+            summaryTitle.setText(R.string.root_status_bootloop_guarded);
+            if (status.autoDisableReason != null && !status.autoDisableReason.isEmpty()) {
+                showFeedback(resources.getString(R.string.root_auto_disabled_format, status.autoDisableReason));
+            }
         } else if (status != null && status.moduleState == RootManager.ModuleState.PENDING_REBOOT_INSTALL) {
             summaryTitle.setText(R.string.root_status_pending_reboot);
         } else if (status != null && status.moduleState == RootManager.ModuleState.PENDING_REBOOT_REMOVE) {
@@ -295,6 +377,46 @@ public class RootDialog extends ActionDialog {
                 ? status.moduleState
                 : RootManager.ModuleState.UNSUPPORTED;
         updateModuleUi(rooted, modState);
+        updateBackupUi(rooted, status);
+    }
+
+    private void updateBackupUi(boolean rooted, @Nullable RootManager.RootStatus status) {
+        if (backupStatusText == null) {
+            return;
+        }
+        boolean hasBackup = status != null && status.backupAvailable;
+        boolean hasPrev = status != null && status.previousModuleBackupAvailable;
+        boolean hasModule = status != null && (
+                status.moduleState == RootManager.ModuleState.ACTIVE
+                        || status.moduleState == RootManager.ModuleState.PENDING_REBOOT_INSTALL
+                        || status.moduleState == RootManager.ModuleState.PENDING_REBOOT_REMOVE
+                        || status.moduleState == RootManager.ModuleState.AUTO_DISABLED_BOOTLOOP
+        );
+
+        if (hasBackup) {
+            if (status.backupTimestamp != null && !status.backupTimestamp.isEmpty()) {
+                backupStatusText.setText(resources.getString(R.string.root_backup_ready_format, status.backupTimestamp));
+            } else {
+                backupStatusText.setText(R.string.root_backup_ready_generic);
+            }
+        } else {
+            backupStatusText.setText(R.string.root_backup_none);
+        }
+
+        if (createBackupBtn != null) {
+            createBackupBtn.setEnabled(rooted && !busy);
+        }
+        if (exportRescueBtn != null) {
+            exportRescueBtn.setEnabled(!busy && rescueExportRequester != null);
+        }
+        if (restoreStockBtn != null) {
+            restoreStockBtn.setVisibility(rooted && (hasModule || hasBackup) ? View.VISIBLE : View.GONE);
+            restoreStockBtn.setEnabled(rooted && !busy);
+        }
+        if (rollbackBtn != null) {
+            rollbackBtn.setVisibility(rooted && hasPrev ? View.VISIBLE : View.GONE);
+            rollbackBtn.setEnabled(rooted && !busy);
+        }
     }
 
     private void updateModuleUi(boolean rooted, RootManager.ModuleState state) {
@@ -319,6 +441,13 @@ public class RootDialog extends ActionDialog {
                 installBtn.setVisibility(rooted ? View.VISIBLE : View.GONE);
                 uninstallBtn.setVisibility(View.GONE);
                 rebootBtn.setVisibility(rooted ? View.VISIBLE : View.GONE);
+                break;
+            case AUTO_DISABLED_BOOTLOOP:
+                moduleStatusText.setText(R.string.root_status_bootloop_guarded);
+                installBtn.setText(R.string.root_update_module);
+                installBtn.setVisibility(rooted ? View.VISIBLE : View.GONE);
+                uninstallBtn.setVisibility(rooted ? View.VISIBLE : View.GONE);
+                rebootBtn.setVisibility(View.GONE);
                 break;
             case PRIVILEGED_EXTERNAL:
                 moduleStatusText.setText(R.string.root_status_privileged);
@@ -377,6 +506,18 @@ public class RootDialog extends ActionDialog {
         }
         if (rebootBtn != null && lastStatus != null) {
             rebootBtn.setEnabled(lastStatus.rooted && !busy);
+        }
+        if (createBackupBtn != null && lastStatus != null) {
+            createBackupBtn.setEnabled(lastStatus.rooted && !busy);
+        }
+        if (restoreStockBtn != null && lastStatus != null) {
+            restoreStockBtn.setEnabled(lastStatus.rooted && !busy);
+        }
+        if (rollbackBtn != null && lastStatus != null) {
+            rollbackBtn.setEnabled(lastStatus.rooted && !busy);
+        }
+        if (exportRescueBtn != null) {
+            exportRescueBtn.setEnabled(!busy && rescueExportRequester != null);
         }
     }
 

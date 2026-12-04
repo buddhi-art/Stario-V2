@@ -51,7 +51,11 @@ public abstract class SheetDialog extends PersistentFullscreenDialog {
     protected ConstraintLayout sheet;
 
     public SheetDialog(ThemedActivity activity, int theme) {
-        super(activity, theme, true);
+        this(activity, theme, true);
+    }
+
+    protected SheetDialog(ThemedActivity activity, int theme, boolean blur) {
+        super(activity, theme, blur);
 
         this.slideListener = null;
         this.dispatchedMotionEventToCoordinator = false;
@@ -158,6 +162,17 @@ public abstract class SheetDialog extends PersistentFullscreenDialog {
                 if (slideOffset != 0 && !isShowing()) {
                     if (showDialog()) {
                         behavior.invalidate();
+                    }
+                } else if (getType() == SheetType.TOP_SHEET) {
+                    if (slideOffset > 0) {
+                        sheet.setAlpha(1f);
+                        sheet.setVisibility(View.VISIBLE);
+                    } else {
+                        if (shouldDispatchMotionEventsToParent) {
+                            dispatchMotionEventsToParent = true;
+                        }
+
+                        sheet.setVisibility(View.INVISIBLE);
                     }
                 } else {
                     setDimmingFactor((float) Utils.getGenericInterpolatedValue(slideOffset));

@@ -47,7 +47,9 @@ import com.stario.launcher.activities.launcher.widgets.pins.PinnedCategory;
 import com.stario.launcher.activities.settings.dialogs.location.LocationDialog;
 import com.stario.launcher.activities.settings.dialogs.pin.PinnedCategoryDialog;
 import com.stario.launcher.apps.CategoryManager;
+import com.stario.launcher.apps.home.HomeWorkspaceManager;
 import com.stario.launcher.preferences.Entry;
+import com.stario.launcher.services.NotificationDotManager;
 import com.stario.launcher.themes.ThemedActivity;
 import com.stario.launcher.ui.common.StylizedClockView;
 import com.stario.launcher.ui.common.lock.LockDetector;
@@ -73,6 +75,7 @@ public class HomeScreenDialog extends ActionDialog {
     private TextView pinnedCategoryName;
     private MaterialSwitch mediaSwitch;
     private MaterialSwitch lockSwitch;
+    private MaterialSwitch notificationDotsSwitch;
     private View lockAnimContainer;
 
     public HomeScreenDialog(@NonNull ThemedActivity activity) {
@@ -98,10 +101,12 @@ public class HomeScreenDialog extends ActionDialog {
         lockAnimContainer = root.findViewById(R.id.lock_animation_container);
         lockAnimSwitch = root.findViewById(R.id.lock_animation);
         mediaSwitch = root.findViewById(R.id.media);
+        notificationDotsSwitch = root.findViewById(R.id.notification_dots);
         scroller = root.findViewById(R.id.scroller);
         lockSwitch = root.findViewById(R.id.lock);
 
         initGeneralSection();
+        initHomeAppsSection();
         initClockSection();
         initWeatherSection();
         initGestureSection();
@@ -176,6 +181,47 @@ public class HomeScreenDialog extends ActionDialog {
                 }
             }
         });
+    }
+
+    private void initHomeAppsSection() {
+        HomeWorkspaceManager workspaceManager = HomeWorkspaceManager.getInstance(activity);
+        NotificationDotManager dotManager = NotificationDotManager.getInstance(activity);
+
+        setupSwitch(root.findViewById(R.id.home_workspace),
+                root.findViewById(R.id.home_workspace_container),
+                workspaceManager.isWorkspaceVisible(),
+                (button, checked) -> workspaceManager.setWorkspaceVisible(checked));
+
+        setupSwitch(root.findViewById(R.id.home_labels),
+                root.findViewById(R.id.home_labels_container),
+                workspaceManager.isShowLabelsEnabled(),
+                (button, checked) -> workspaceManager.setShowLabelsEnabled(checked));
+
+        TextView sizeValue = root.findViewById(R.id.home_icon_size_value);
+        Slider sizeSlider = root.findViewById(R.id.home_icon_size_slider);
+        sizeSlider.setValueFrom(HomeWorkspaceManager.MIN_HOME_ICON_SIZE_DP);
+        sizeSlider.setValueTo(HomeWorkspaceManager.MAX_HOME_ICON_SIZE_DP);
+        sizeSlider.setStepSize(2f);
+        int currentSize = workspaceManager.getHomeIconSizeDp();
+        sizeSlider.setValue(currentSize);
+        sizeValue.setText(activity.getString(R.string.drawer_icon_size_dp_format, currentSize));
+        sizeSlider.addOnChangeListener((s, value, fromUser) -> {
+            int dp = Math.round(value);
+            sizeValue.setText(activity.getString(R.string.drawer_icon_size_dp_format, dp));
+            if (fromUser) {
+                workspaceManager.setHomeIconSizeDp(dp);
+            }
+        });
+
+        setupSwitch(notificationDotsSwitch,
+                root.findViewById(R.id.notification_dots_container),
+                dotManager.getDotsPrefEnabled() && Utils.isNotificationServiceEnabled(activity),
+                (button, checked) -> {
+                    dotManager.setDotsPrefEnabled(checked);
+                    if (checked && !Utils.isNotificationServiceEnabled(activity)) {
+                        showNotificationPermissionDialog();
+                    }
+                });
     }
 
     private void initClockSection() {
@@ -292,6 +338,9 @@ public class HomeScreenDialog extends ActionDialog {
     private void checkNotificationPermission() {
         if (!Utils.isNotificationServiceEnabled(activity)) {
             mediaSwitch.setChecked(false);
+            if (notificationDotsSwitch != null) {
+                notificationDotsSwitch.setChecked(false);
+            }
         }
     }
 
@@ -341,7 +390,7 @@ public class HomeScreenDialog extends ActionDialog {
 
     private String getLocationString() {
         String location = weatherPrefs.getString(Weather.LOCATION_NAME,
-                resources.getString(R.string.location_ip_based));
+                resources.getString(R.string.location_not_set));
 
         if (activity.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
                 && weatherPrefs.getBoolean(Weather.PRECISE_LOCATION, false)) {

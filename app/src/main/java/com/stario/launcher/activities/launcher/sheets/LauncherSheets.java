@@ -60,13 +60,13 @@ public class LauncherSheets {
         BroadcastReceiver receiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
-                Class<? extends SheetDialogFragment>[] classes = getClasses(intent);
-                if (classes == null) {
+                String action = intent.getAction();
+                if (action == null) {
                     return;
                 }
 
-                String action = intent.getAction();
-                if (action == null) {
+                Class<? extends SheetDialogFragment>[] classes = getClasses(intent);
+                if (classes == null) {
                     return;
                 }
 

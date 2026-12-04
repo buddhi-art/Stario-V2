@@ -22,7 +22,7 @@ public enum PathCornerTreatmentAlgorithm {
     SQUIRCLE;
 
     public static final String PATH_ALGORITHM_ENTRY = "com.stario.PATH_ALGORITHM";
-    public static final int DEFAULT_PATH_ALGORITHM_ENTRY = REGULAR.ordinal();
+    public static final int DEFAULT_PATH_ALGORITHM_ENTRY = SQUIRCLE.ordinal();
 
     public static PathCornerTreatmentAlgorithm fromIdentifier(int identifier) {
         if (identifier == 1) {

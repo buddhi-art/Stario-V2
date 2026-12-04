@@ -26,35 +26,28 @@
     android:orientation="vertical"
     android:paddingBottom="10dp">
 
-    <androidx.constraintlayout.widget.ConstraintLayout
-        android:layout_width="match_parent"
+    <FrameLayout
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_gravity="center"
+        android:layout_gravity="center_horizontal"
         android:layout_margin="10dp"
         android:clipChildren="false">
 
         <com.stario.launcher.ui.icons.AdaptiveIconView
             android:id="@+id/icon"
-            android:layout_width="0px"
-            android:layout_height="0px"
-            app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintDimensionRatio="W,1:1"
-            app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintHeight_max="60dp"
-            app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toTopOf="parent" />
+            android:layout_width="match_parent"
+            android:layout_height="60dp"
+            android:layout_gravity="center" />
 
-        <carbon.widget.ConstraintLayout
+        <View
             android:id="@+id/notification_dot"
             android:layout_width="16dp"
             android:layout_height="16dp"
-            android:background="?attr/colorAccent"
-            android:visibility="gone"
-            app:carbon_cornerRadius="8dp"
-            app:layout_constraintEnd_toEndOf="@id/icon"
-            app:layout_constraintTop_toTopOf="@id/icon" />
+            android:layout_gravity="top|end"
+            android:background="@drawable/notification_dot_bg"
+            android:visibility="gone" />
 
-    </androidx.constraintlayout.widget.ConstraintLayout>
+    </FrameLayout>
 
     <TextView
         android:id="@+id/label"
@@ -70,7 +63,6 @@
         android:paddingLeft="5dp"
         android:paddingRight="5dp"
         android:textColor="?attr/colorOnSurface"
-        android:textSize="14sp"
-        app:layout_constraintTop_toBottomOf="@id/icon" />
+        android:textSize="14sp" />
 
 </LinearLayout>

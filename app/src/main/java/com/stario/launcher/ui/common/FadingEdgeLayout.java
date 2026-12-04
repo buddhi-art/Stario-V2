@@ -75,6 +75,15 @@ public class FadingEdgeLayout extends FrameLayout {
     private Rect gradientRectBottom;
     private Rect gradientRectLeft;
     private Rect gradientRectRight;
+    private final Rect drawRect = new Rect();
+    private RadialGradient cornerShaderTl;
+    private RadialGradient cornerShaderTr;
+    private RadialGradient cornerShaderBl;
+    private RadialGradient cornerShaderBr;
+    private int cachedCornerRadiusTl = -1;
+    private int cachedCornerRadiusTr = -1;
+    private int cachedCornerRadiusBl = -1;
+    private int cachedCornerRadiusBr = -1;
 
     private int gradientDirtyFlags;
 
@@ -151,7 +160,7 @@ public class FadingEdgeLayout extends FrameLayout {
         if (this.rounded != rounded) {
             this.rounded = rounded;
 
-            gradientDirtyFlags = (DIRTY_FLAG_TOP | DIRTY_FLAG_LEFT | DIRTY_FLAG_BOTTOM | DIRTY_FLAG_TOP);
+            gradientDirtyFlags = (DIRTY_FLAG_TOP | DIRTY_FLAG_LEFT | DIRTY_FLAG_BOTTOM | DIRTY_FLAG_RIGHT);
             invalidate();
         }
     }
@@ -258,18 +267,65 @@ public class FadingEdgeLayout extends FrameLayout {
         if ((gradientDirtyFlags & DIRTY_FLAG_TOP) != 0) {
             gradientDirtyFlags &= ~DIRTY_FLAG_TOP;
             initTopGradient();
+            cachedCornerRadiusTl = -1;
+            cachedCornerRadiusTr = -1;
         }
         if ((gradientDirtyFlags & DIRTY_FLAG_LEFT) != 0) {
             gradientDirtyFlags &= ~DIRTY_FLAG_LEFT;
             initLeftGradient();
+            cachedCornerRadiusTl = -1;
+            cachedCornerRadiusBl = -1;
         }
         if ((gradientDirtyFlags & DIRTY_FLAG_BOTTOM) != 0) {
             gradientDirtyFlags &= ~DIRTY_FLAG_BOTTOM;
             initBottomGradient();
+            cachedCornerRadiusBl = -1;
+            cachedCornerRadiusBr = -1;
         }
         if ((gradientDirtyFlags & DIRTY_FLAG_RIGHT) != 0) {
             gradientDirtyFlags &= ~DIRTY_FLAG_RIGHT;
             initRightGradient();
+            cachedCornerRadiusTr = -1;
+            cachedCornerRadiusBr = -1;
+        }
+
+        // Fast vertical-band path: avoid full-screen FBO saveLayer when only top/bottom fade is active.
+        boolean hasHorizontalFade = (fadeLeft && gradientSizeLeft > 0) || (fadeRight && gradientSizeRight > 0);
+        if (!hasHorizontalFade && !rounded) {
+            int pTop = getPaddingTop();
+            int pBottom = height - getPaddingBottom();
+            int topEnd = (fadeTop && gradientSizeTop > 0) ? Math.min(height, gradientRectTop.bottom) : 0;
+            int bottomStart = (fadeBottom && gradientSizeBottom > 0) ? Math.max(0, gradientRectBottom.top) : height;
+
+            if (topEnd < bottomStart && (topEnd > 0 || bottomStart < height)) {
+                if (topEnd < bottomStart) {
+                    int midSave = canvas.save();
+                    canvas.clipRect(0, topEnd, width, bottomStart);
+                    super.dispatchDraw(canvas);
+                    canvas.restoreToCount(midSave);
+                }
+
+                if (fadeTop && gradientSizeTop > 0 && topEnd > 0) {
+                    int topSave = canvas.saveLayer(0.0f, 0.0f, width, topEnd, null);
+                    canvas.clipRect(0, 0, width, topEnd);
+                    super.dispatchDraw(canvas);
+                    if (gradientRectTop.top < gradientRectTop.bottom) {
+                        canvas.drawRect(gradientRectTop, gradientPaintTop);
+                    }
+                    canvas.restoreToCount(topSave);
+                }
+
+                if (fadeBottom && gradientSizeBottom > 0 && bottomStart < height) {
+                    int bottomSave = canvas.saveLayer(0.0f, bottomStart, width, height, null);
+                    canvas.clipRect(0, bottomStart, width, height);
+                    super.dispatchDraw(canvas);
+                    if (gradientRectBottom.top < gradientRectBottom.bottom && pBottom > pTop) {
+                        canvas.drawRect(gradientRectBottom, gradientPaintBottom);
+                    }
+                    canvas.restoreToCount(bottomSave);
+                }
+                return;
+            }
         }
 
         int count = canvas.saveLayer(0.0f, 0.0f, width, height, null);
@@ -292,42 +348,42 @@ public class FadingEdgeLayout extends FrameLayout {
         }
 
         if (fadeTop && gradientSizeTop > 0) {
-            Rect topRect = new Rect(gradientRectTop);
-            topRect.left += radius_tl;
-            topRect.right -= radius_tr;
+            drawRect.set(gradientRectTop);
+            drawRect.left += radius_tl;
+            drawRect.right -= radius_tr;
 
-            if (topRect.left < topRect.right) {
-                canvas.drawRect(topRect, gradientPaintTop);
+            if (drawRect.left < drawRect.right) {
+                canvas.drawRect(drawRect, gradientPaintTop);
             }
         }
 
         if (fadeBottom && gradientSizeBottom > 0) {
-            Rect bottomRect = new Rect(gradientRectBottom);
-            bottomRect.left += radius_bl;
-            bottomRect.right -= radius_br;
+            drawRect.set(gradientRectBottom);
+            drawRect.left += radius_bl;
+            drawRect.right -= radius_br;
 
-            if (bottomRect.left < bottomRect.right) {
-                canvas.drawRect(bottomRect, gradientPaintBottom);
+            if (drawRect.left < drawRect.right) {
+                canvas.drawRect(drawRect, gradientPaintBottom);
             }
         }
 
         if (fadeLeft && gradientSizeLeft > 0) {
-            Rect leftRect = new Rect(gradientRectLeft);
-            leftRect.top += radius_tl;
-            leftRect.bottom -= radius_bl;
+            drawRect.set(gradientRectLeft);
+            drawRect.top += radius_tl;
+            drawRect.bottom -= radius_bl;
 
-            if (leftRect.top < leftRect.bottom) {
-                canvas.drawRect(leftRect, gradientPaintLeft);
+            if (drawRect.top < drawRect.bottom) {
+                canvas.drawRect(drawRect, gradientPaintLeft);
             }
         }
 
         if (fadeRight && gradientSizeRight > 0) {
-            Rect rightRect = new Rect(gradientRectRight);
-            rightRect.top += radius_tr;
-            rightRect.bottom -= radius_br;
+            drawRect.set(gradientRectRight);
+            drawRect.top += radius_tr;
+            drawRect.bottom -= radius_br;
 
-            if (rightRect.top < rightRect.bottom) {
-                canvas.drawRect(rightRect, gradientPaintRight);
+            if (drawRect.top < drawRect.bottom) {
+                canvas.drawRect(drawRect, gradientPaintRight);
             }
         }
 
@@ -335,32 +391,48 @@ public class FadingEdgeLayout extends FrameLayout {
             if (radius_tl > 0) {
                 float cx = getPaddingLeft() + radius_tl;
                 float cy = getPaddingTop() + radius_tl;
-                cornerPaint.setShader(new RadialGradient(cx, cy, radius_tl, FADE_COLORS_REVERSE,
-                        null, Shader.TileMode.CLAMP));
+                if (cachedCornerRadiusTl != radius_tl || cornerShaderTl == null) {
+                    cachedCornerRadiusTl = radius_tl;
+                    cornerShaderTl = new RadialGradient(cx, cy, radius_tl, FADE_COLORS_REVERSE,
+                            null, Shader.TileMode.CLAMP);
+                }
+                cornerPaint.setShader(cornerShaderTl);
                 canvas.drawRect(getPaddingLeft(), getPaddingTop(), cx, cy, cornerPaint);
             }
 
             if (radius_tr > 0) {
                 float cx = getWidth() - getPaddingRight() - radius_tr;
                 float cy = getPaddingTop() + radius_tr;
-                cornerPaint.setShader(new RadialGradient(cx, cy, radius_tr, FADE_COLORS_REVERSE,
-                        null, Shader.TileMode.CLAMP));
+                if (cachedCornerRadiusTr != radius_tr || cornerShaderTr == null) {
+                    cachedCornerRadiusTr = radius_tr;
+                    cornerShaderTr = new RadialGradient(cx, cy, radius_tr, FADE_COLORS_REVERSE,
+                            null, Shader.TileMode.CLAMP);
+                }
+                cornerPaint.setShader(cornerShaderTr);
                 canvas.drawRect(cx, getPaddingTop(), getWidth() - getPaddingRight(), cy, cornerPaint);
             }
 
             if (radius_bl > 0) {
                 float cx = getPaddingLeft() + radius_bl;
                 float cy = getHeight() - getPaddingBottom() - radius_bl;
-                cornerPaint.setShader(new RadialGradient(cx, cy, radius_bl, FADE_COLORS_REVERSE,
-                        null, Shader.TileMode.CLAMP));
+                if (cachedCornerRadiusBl != radius_bl || cornerShaderBl == null) {
+                    cachedCornerRadiusBl = radius_bl;
+                    cornerShaderBl = new RadialGradient(cx, cy, radius_bl, FADE_COLORS_REVERSE,
+                            null, Shader.TileMode.CLAMP);
+                }
+                cornerPaint.setShader(cornerShaderBl);
                 canvas.drawRect(getPaddingLeft(), cy, cx, getHeight() - getPaddingBottom(), cornerPaint);
             }
 
             if (radius_br > 0) {
                 float cx = getWidth() - getPaddingRight() - radius_br;
                 float cy = getHeight() - getPaddingBottom() - radius_br;
-                cornerPaint.setShader(new RadialGradient(cx, cy, radius_br, FADE_COLORS_REVERSE,
-                        null, Shader.TileMode.CLAMP));
+                if (cachedCornerRadiusBr != radius_br || cornerShaderBr == null) {
+                    cachedCornerRadiusBr = radius_br;
+                    cornerShaderBr = new RadialGradient(cx, cy, radius_br, FADE_COLORS_REVERSE,
+                            null, Shader.TileMode.CLAMP);
+                }
+                cornerPaint.setShader(cornerShaderBr);
                 canvas.drawRect(cx, cy, getWidth() - getPaddingRight(), getHeight() - getPaddingBottom(), cornerPaint);
             }
         }

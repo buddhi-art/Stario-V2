@@ -38,7 +38,8 @@ import java.util.List;
 public class FragmentTransition extends TransitionSet {
     private static class StaggerPropagation extends TransitionPropagation {
         private static final String PROP_STAGGER_INDEX = "com.stario.launcher:propagation:staggerIndex";
-        private static final long STAGGER_DELAY_MS = 20;
+        private static final long STAGGER_DELAY_MS = 14;
+        private static final int MAX_STAGGER_INDEX = 12;
 
         @Override
         public long getStartDelay(@NonNull ViewGroup sceneRoot, @NonNull Transition transition,
@@ -48,7 +49,7 @@ public class FragmentTransition extends TransitionSet {
             }
 
             Object staggerIndex = endValues.values.get(PROP_STAGGER_INDEX);
-            int index = (staggerIndex instanceof Integer) ? (Integer) staggerIndex : 0;
+            int index = (staggerIndex instanceof Integer) ? Math.max(0, Math.min((Integer) staggerIndex, MAX_STAGGER_INDEX)) : 0;
 
             return index * STAGGER_DELAY_MS;
         }

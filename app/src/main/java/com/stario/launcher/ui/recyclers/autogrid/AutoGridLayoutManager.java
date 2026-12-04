@@ -113,18 +113,17 @@ public class AutoGridLayoutManager extends AccurateScrollComputeGridLayoutManage
 
     private void centerItems() {
         if (recyclerView == null || adapter == null) {
-            super.setSpanCount(actualSpanCount);
+            if (getSpanCount() != actualSpanCount) {
+                super.setSpanCount(actualSpanCount);
+            }
             return;
         }
 
-        if (!centerItems) {
-            super.setSpanCount(actualSpanCount);
+        int targetSpanCount;
+        int targetMargin = 0;
 
-            ViewGroup.MarginLayoutParams marginLayoutParams =
-                    ((ViewGroup.MarginLayoutParams) recyclerView.getLayoutParams());
-            marginLayoutParams.leftMargin = 0;
-            marginLayoutParams.rightMargin = 0;
-            recyclerView.setLayoutParams(marginLayoutParams);
+        if (!centerItems) {
+            targetSpanCount = actualSpanCount;
         } else {
             int itemCount;
             if (adapter instanceof AsyncRecyclerAdapter) {
@@ -135,35 +134,44 @@ public class AutoGridLayoutManager extends AccurateScrollComputeGridLayoutManage
             itemCount = getBalancedSpanCount(itemCount, actualSpanCount);
 
             if (itemCount < actualSpanCount) {
-                super.setSpanCount(itemCount);
+                targetSpanCount = itemCount;
 
                 ViewGroup.MarginLayoutParams marginLayoutParams =
-                        ((ViewGroup.MarginLayoutParams) recyclerView.getLayoutParams());
-
+                        (ViewGroup.MarginLayoutParams) recyclerView.getLayoutParams();
                 int margin = (int) ((recyclerView.getMeasuredWidth()
                         + marginLayoutParams.leftMargin + marginLayoutParams.rightMargin
                         - recyclerView.getPaddingLeft() - recyclerView.getPaddingRight())
                         * (1f - itemCount / (float) actualSpanCount) / 2);
 
-                marginLayoutParams.leftMargin = Math.max(0, margin);
-                marginLayoutParams.rightMargin = Math.max(0, margin);
-                recyclerView.setLayoutParams(marginLayoutParams);
+                targetMargin = Math.max(0, margin);
             } else {
-                super.setSpanCount(actualSpanCount);
-
-                ViewGroup.MarginLayoutParams marginLayoutParams =
-                        ((ViewGroup.MarginLayoutParams) recyclerView.getLayoutParams());
-                marginLayoutParams.leftMargin = 0;
-                marginLayoutParams.rightMargin = 0;
-                recyclerView.setLayoutParams(marginLayoutParams);
+                targetSpanCount = actualSpanCount;
             }
         }
 
-        recyclerView.post(() -> {
-            if (recyclerView != null) {
-                recyclerView.requestLayout();
-            }
-        });
+        boolean layoutChanged = false;
+        if (getSpanCount() != targetSpanCount) {
+            super.setSpanCount(targetSpanCount);
+            layoutChanged = true;
+        }
+
+        ViewGroup.MarginLayoutParams marginLayoutParams =
+                (ViewGroup.MarginLayoutParams) recyclerView.getLayoutParams();
+        if (marginLayoutParams.leftMargin != targetMargin
+                || marginLayoutParams.rightMargin != targetMargin) {
+            marginLayoutParams.leftMargin = targetMargin;
+            marginLayoutParams.rightMargin = targetMargin;
+            recyclerView.setLayoutParams(marginLayoutParams);
+            layoutChanged = true;
+        }
+
+        if (layoutChanged) {
+            recyclerView.post(() -> {
+                if (recyclerView != null) {
+                    recyclerView.requestLayout();
+                }
+            });
+        }
     }
 
     private int getBalancedSpanCount(int itemCount, int spanCount) {

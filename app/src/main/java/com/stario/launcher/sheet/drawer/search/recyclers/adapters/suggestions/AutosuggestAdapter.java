@@ -19,6 +19,7 @@ package com.stario.launcher.sheet.drawer.search.recyclers.adapters.suggestions;
 
 import android.app.ActivityOptions;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.drawable.ColorDrawable;
@@ -34,6 +35,7 @@ import androidx.annotation.NonNull;
 import androidx.appcompat.content.res.AppCompatResources;
 
 import com.stario.launcher.R;
+import com.stario.launcher.preferences.Entry;
 import com.stario.launcher.sheet.drawer.search.SearchEngine;
 import com.stario.launcher.themes.ThemedActivity;
 import com.stario.launcher.ui.utils.UiUtils;
@@ -45,6 +47,8 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.net.URL;
 import java.net.URLConnection;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -52,10 +56,13 @@ import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 
 public class AutosuggestAdapter extends SuggestionSearchAdapter {
+    public static final String ONLINE_SUGGESTIONS = "com.stario.ONLINE_SUGGESTIONS";
+
     private final static String TAG = "com.stario.launcher.WebAdapter";
     private final static int MAX_RESULTS = 5;
     private final static String AUTOSUGGEST_URL = "https://kagi.com/api/autosuggest?q=";
     private final List<SuggestionEntry> suggestionResults;
+    private final SharedPreferences searchPreferences;
     private final ThemedActivity activity;
 
     private CompletableFuture<ArrayList<SuggestionEntry>> runningTask;
@@ -65,6 +72,7 @@ public class AutosuggestAdapter extends SuggestionSearchAdapter {
         super(activity, true);
 
         this.activity = activity;
+        this.searchPreferences = activity.getApplicationContext().getSharedPreferences(Entry.SEARCH);
         this.suggestionResults = new ArrayList<>();
         this.currentQuery = "";
 
@@ -77,6 +85,15 @@ public class AutosuggestAdapter extends SuggestionSearchAdapter {
             runningTask.cancel(true);
         }
 
+        if (!searchPreferences.getBoolean(ONLINE_SUGGESTIONS, false)) {
+            currentQuery = query != null ? query.toLowerCase() : "";
+            if (!suggestionResults.isEmpty()) {
+                suggestionResults.clear();
+                notifyInternal();
+            }
+            return;
+        }
+
         if (query != null && !query.isEmpty()) {
             SearchEngine engine = SearchEngine.getEngine(activity.getApplicationContext());
             String constraint = query.toLowerCase();
@@ -86,7 +103,8 @@ public class AutosuggestAdapter extends SuggestionSearchAdapter {
                 ArrayList<SuggestionEntry> results = new ArrayList<>();
 
                 try {
-                    URLConnection connection = new URL(AUTOSUGGEST_URL + constraint).openConnection();
+                    String encoded = URLEncoder.encode(constraint, StandardCharsets.UTF_8.name());
+                    URLConnection connection = new URL(AUTOSUGGEST_URL + encoded).openConnection();
                     BufferedReader reader = new BufferedReader(new InputStreamReader(connection.getInputStream()));
 
                     JSONArray root = new JSONArray(reader.lines().collect(Collectors.joining("\n")));

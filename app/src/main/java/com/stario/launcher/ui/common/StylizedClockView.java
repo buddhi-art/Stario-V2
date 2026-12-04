@@ -296,7 +296,7 @@ public class StylizedClockView extends View implements SensorEventListener {
                 && cachedIs24Hour;
 
         if (shouldRegister && !sensorRegistered) {
-            sensorManager.registerListener(this, accelerometer, SensorManager.SENSOR_DELAY_UI);
+            sensorManager.registerListener(this, accelerometer, SensorManager.SENSOR_DELAY_NORMAL);
             sensorRegistered = true;
         } else if (!shouldRegister && sensorRegistered) {
             sensorManager.unregisterListener(this);
@@ -429,7 +429,7 @@ public class StylizedClockView extends View implements SensorEventListener {
         float deltaAngle = 0.08f *
                 ((getDegreeStrengthBias(rawAngle, flatAmount) - gravityAngle + 540f) % 360f - 180f);
 
-        if (Math.abs(deltaAngle) >= 0.1f) {
+        if (Math.abs(deltaAngle) >= 0.25f) {
             gravityAngle += deltaAngle;
             invalidate();
         }
@@ -818,10 +818,10 @@ public class StylizedClockView extends View implements SensorEventListener {
 
         if (isAttachedToWindow() && getVisibility() == VISIBLE && getWindowVisibility() == VISIBLE) {
             if (is24Hour) {
-                postInvalidateOnAnimation();
+                postInvalidateDelayed(250L);
             } else {
-                long now = System.currentTimeMillis();
-                postInvalidateDelayed(Math.max(50, 1000 - (now % 1000)));
+                long millisIntoMinute = second * 1000L + millisecond;
+                postInvalidateDelayed(Math.max(100L, 60_000L - millisIntoMinute));
             }
         }
     }

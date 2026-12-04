@@ -45,13 +45,13 @@ import androidx.transition.TransitionListenerAdapter;
 import androidx.viewpager.widget.ViewPager;
 
 import com.stario.launcher.R;
+import com.stario.launcher.apps.ProfileManager;
 import com.stario.launcher.preferences.Entry;
 import com.stario.launcher.sheet.SheetDialogFragment;
 import com.stario.launcher.sheet.SheetType;
 import com.stario.launcher.sheet.behavior.SheetBehavior;
 import com.stario.launcher.sheet.drawer.DrawerAdapter;
 import com.stario.launcher.sheet.drawer.DrawerPage;
-import com.stario.launcher.sheet.drawer.category.Categories;
 import com.stario.launcher.sheet.drawer.search.SearchEngine;
 import com.stario.launcher.sheet.drawer.search.SearchFragment;
 import com.stario.launcher.themes.ThemedActivity;
@@ -68,7 +68,6 @@ public class ApplicationsDialog extends SheetDialogFragment {
     private static final String APPLICATIONS_PAGE = "com.stario.APPLICATIONS_PAGE";
 
     private BroadcastReceiver launchSearchReceiver;
-    private BroadcastReceiver popStackReceiver;
     private SearchFragment searchFragment;
     private ThemedActivity activity;
     private ResumeListener listener;
@@ -123,10 +122,7 @@ public class ApplicationsDialog extends SheetDialogFragment {
 
             boolean popped = getChildFragmentManager()
                     .popBackStackImmediate(SearchFragment.TAG, FragmentManager.POP_BACK_STACK_INCLUSIVE);
-            if (popped || (
-                    pager.getCurrentItem() == DrawerAdapter.CATEGORIES_POSITION
-                            && adapter.collapse()
-            )) {
+            if (popped) {
                 return false;
             }
 
@@ -348,7 +344,7 @@ public class ApplicationsDialog extends SheetDialogFragment {
         pager.setPageTransformer(false, (page, position) -> {
             notifySelection(position == (int) position);
 
-            if (Math.abs(position) > adapter.getCount() - 3) {
+            if (adapter.hasMultiplePages() && Math.abs(position) > adapter.getCount() - 3) {
                 page.setTranslationX(-(adapter.getCount() - 2) *
                         page.getWidth() * Math.signum(position));
             } else {
@@ -363,18 +359,20 @@ public class ApplicationsDialog extends SheetDialogFragment {
             public void onPageScrolled(int position, float positionOffset, int positionOffsetPixels) {
                 this.positionOffset = positionOffset;
 
-                if (position == 0 && positionOffset == 0) {
-                    pager.setCurrentItem(adapter.getCount() - 2, false);
-                }
-                if (position == adapter.getCount() - 1) {
-                    pager.setCurrentItem(1, false);
+                if (adapter.hasMultiplePages()) {
+                    if (position == 0 && positionOffset == 0) {
+                        pager.setCurrentItem(adapter.getCount() - 2, false);
+                    }
+                    if (position == adapter.getCount() - 1) {
+                        pager.setCurrentItem(1, false);
+                    }
                 }
             }
 
             @SuppressWarnings("ConstantConditions")
             @Override
             public void onPageSelected(int position) {
-                if (position > 0 && position < adapter.getCount() - 1) {
+                if (!adapter.hasMultiplePages() || (position > 0 && position < adapter.getCount() - 1)) {
                     activity.getApplicationContext()
                             .getSharedPreferences(Entry.DRAWER)
                             .edit()
@@ -392,10 +390,13 @@ public class ApplicationsDialog extends SheetDialogFragment {
             }
         });
 
-        pager.setCurrentItem(activity
-                .getApplicationContext()
+        int defaultPage = adapter.hasMultiplePages() ? 1 : 0;
+        int storedPage = activity.getApplicationContext()
                 .getSharedPreferences(Entry.DRAWER)
-                .getInt(APPLICATIONS_PAGE, DrawerAdapter.CATEGORIES_POSITION), false);
+                .getInt(APPLICATIONS_PAGE, defaultPage);
+        int maxPage = adapter.hasMultiplePages() ? adapter.getCount() - 2 : 0;
+        int initialPage = (storedPage >= defaultPage && storedPage <= maxPage) ? storedPage : defaultPage;
+        pager.setCurrentItem(initialPage, false);
     }
 
     private void notifySelection(boolean focused) {
@@ -423,21 +424,14 @@ public class ApplicationsDialog extends SheetDialogFragment {
                 showSearch(false);
             }
         };
-        popStackReceiver = new BroadcastReceiver() {
-            @Override
-            public void onReceive(Context context, Intent intent) {
-                if (adapter != null) {
-                    adapter.collapse();
-                }
-            }
-        };
 
         //noinspection deprecation
         LocalBroadcastManager manager = LocalBroadcastManager.getInstance(activity);
-        manager.registerReceiver(popStackReceiver, new IntentFilter(Categories.FOLDER_STACK_ID));
         manager.registerReceiver(launchSearchReceiver, new IntentFilter(INTENT_LAUNCH_SEARCH));
 
-        swipeDrawable = AppCompatResources.getDrawable(activity, R.drawable.ic_swipe);
+        swipeDrawable = ProfileManager.getInstance().size() > 1
+                ? AppCompatResources.getDrawable(activity, R.drawable.ic_swipe)
+                : null;
     }
 
     @Override
@@ -445,7 +439,6 @@ public class ApplicationsDialog extends SheetDialogFragment {
         //noinspection deprecation
         LocalBroadcastManager manager = LocalBroadcastManager.getInstance(activity);
         manager.unregisterReceiver(launchSearchReceiver);
-        manager.unregisterReceiver(popStackReceiver);
 
         super.onDestroy();
     }

@@ -38,6 +38,7 @@ import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.stario.launcher.activities.launcher.Launcher;
+import com.stario.launcher.controlpanel.overlay.ControlPanelHost;
 import com.stario.launcher.sheet.behavior.SheetBehavior;
 import com.stario.launcher.ui.utils.UiUtils;
 
@@ -51,12 +52,14 @@ public class SheetsFocusController extends ConstraintLayout {
     private View.OnLongClickListener longClickListener;
     private SheetDialog.OnSlideListener slideListener;
     private boolean hasPerformedLongPress;
+    private boolean topNotificationDispatched;
     private List<Integer> targetPointers;
     private boolean dispatchedMoveEvent;
     private boolean isControllerEnabled;
     private Rect systemGestureInsets;
     private SheetWrapper[] wrappers;
     private float deltaX, deltaY;
+    private float downRawX;
     private SheetType sheetType;
     private float moveSlop;
     private float X, Y;
@@ -118,6 +121,8 @@ public class SheetsFocusController extends ConstraintLayout {
                 targetPointers.clear();
                 targetPointers.add(0);
 
+                downRawX = ev.getRawX();
+                topNotificationDispatched = false;
                 X = ev.getX(getPointer(ev));
                 Y = ev.getY(getPointer(ev));
 
@@ -173,6 +178,7 @@ public class SheetsFocusController extends ConstraintLayout {
             removeCheck();
 
             sheetType = null;
+            topNotificationDispatched = false;
             targetPointers.clear();
         } else {
             if (action == MotionEvent.ACTION_DOWN) {
@@ -182,6 +188,8 @@ public class SheetsFocusController extends ConstraintLayout {
 
                 targetPointers.add(0, 0);
 
+                downRawX = ev.getRawX();
+                topNotificationDispatched = false;
                 X = ev.getX(getPointer(ev));
                 Y = ev.getY(getPointer(ev));
 
@@ -432,9 +440,18 @@ public class SheetsFocusController extends ConstraintLayout {
     }
 
     private void dispatchSheetMotionEvent(MotionEvent event) {
-        for (SheetWrapper wrapper : wrappers) {
+        for (int index = 0; index < wrappers.length; index++) {
+            SheetWrapper wrapper = wrappers[index];
             if (wrapper != null &&
                     wrapper.dialogFragment != null) {
+                if (index == SheetType.TOP_SHEET.ordinal() &&
+                        ControlPanelHost.shouldHandleHomePullDownAsNotification(
+                                getContext(), downRawX, getWidth())) {
+                    SheetBehavior<?> behavior = wrapper.dialogFragment.getBehavior();
+                    if (behavior == null || behavior.getState() == SheetBehavior.STATE_COLLAPSED) {
+                        continue;
+                    }
+                }
 
                 if (wrapper.dialogFragment.isAdded() &&
                         wrapper.dialogFragment.onMotionEvent(event) &&
@@ -464,6 +481,16 @@ public class SheetsFocusController extends ConstraintLayout {
                     return;
                 }
             }
+        }
+
+        if (type == SheetType.TOP_SHEET &&
+                ControlPanelHost.shouldHandleHomePullDownAsNotification(
+                        getContext(), downRawX, getWidth())) {
+            if (!topNotificationDispatched) {
+                topNotificationDispatched = true;
+                ControlPanelHost.expandNotificationShade(getContext());
+            }
+            return;
         }
 
         SheetWrapper wrapper = wrappers[type.ordinal()];

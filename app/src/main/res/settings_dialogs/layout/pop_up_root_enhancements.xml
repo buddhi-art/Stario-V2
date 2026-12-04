@@ -409,6 +409,101 @@
 
                 </carbon.widget.LinearLayout>
 
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginLeft="10dp"
+                    android:layout_marginBottom="10dp"
+                    android:fontFamily="@font/dm_sans_regular"
+                    android:paddingTop="32dp"
+                    android:text="@string/root_section_backup"
+                    android:textColor="?attr/colorSecondary"
+                    android:textSize="16sp" />
+
+                <carbon.widget.LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/ripple"
+                    android:orientation="vertical"
+                    android:padding="15dp"
+                    app:carbon_cornerRadius="20dp">
+
+                    <TextView
+                        android:id="@+id/root_backup_status"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="@font/dm_sans_medium"
+                        android:letterSpacing="-0.03"
+                        android:text="@string/root_backup_none"
+                        android:textColor="?attr/colorOnSurface"
+                        android:textSize="17sp" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:fontFamily="@font/dm_sans_regular"
+                        android:text="@string/root_backup_description"
+                        android:textColor="?attr/colorOnSurface"
+                        android:textSize="14sp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:gravity="end"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/root_export_rescue_btn"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="6dp"
+                            android:backgroundTint="@android:color/transparent"
+                            android:fontFamily="@font/dm_sans_regular"
+                            android:text="@string/root_export_rescue_zip"
+                            android:textColor="?attr/colorTertiary"
+                            android:textSize="14sp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/root_restore_stock_btn"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="6dp"
+                            android:backgroundTint="@android:color/transparent"
+                            android:fontFamily="@font/dm_sans_regular"
+                            android:text="@string/root_restore_stock"
+                            android:textColor="?attr/colorTertiary"
+                            android:textSize="14sp"
+                            android:visibility="gone" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/root_create_backup_btn"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:backgroundTint="?attr/colorSecondaryContainer"
+                            android:fontFamily="@font/dm_sans_regular"
+                            android:text="@string/root_create_backup"
+                            android:textColor="?attr/colorOnSecondaryContainer"
+                            android:textSize="14sp" />
+
+                    </LinearLayout>
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/root_rollback_btn"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="end"
+                        android:layout_marginTop="4dp"
+                        android:backgroundTint="@android:color/transparent"
+                        android:fontFamily="@font/dm_sans_regular"
+                        android:text="@string/root_rollback_previous"
+                        android:textColor="?attr/colorTertiary"
+                        android:textSize="14sp"
+                        android:visibility="gone" />
+
+                </carbon.widget.LinearLayout>
+
             </LinearLayout>
 
         </androidx.core.widget.NestedScrollView>

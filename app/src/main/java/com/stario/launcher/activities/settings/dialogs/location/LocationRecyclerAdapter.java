@@ -220,26 +220,8 @@ public class LocationRecyclerAdapter extends RecyclerView.Adapter<LocationRecycl
                     }
                 });
             });
-        } else if (position == 1) {
-            viewHolder.locality.setText(R.string.location_ip_based);
-            viewHolder.location.setVisibility(View.GONE);
-
-            viewHolder.itemView.setOnClickListener(v -> {
-                preferences.edit()
-                        .remove(Weather.LATITUDE_KEY)
-                        .remove(Weather.LONGITUDE_KEY)
-                        .remove(Weather.LOCATION_NAME)
-                        .putBoolean(Weather.PRECISE_LOCATION, false)
-                        .apply();
-
-                broadcastManager.sendBroadcastSync(new Intent(Weather.ACTION_REQUEST_UPDATE));
-
-                if (clickListener != null) {
-                    clickListener.onClick(v);
-                }
-            });
         } else {
-            Address address = addresses.get(position - 2);
+            Address address = addresses.get(position - 1);
 
             String locality = address.getSubLocality();
 
@@ -303,7 +285,7 @@ public class LocationRecyclerAdapter extends RecyclerView.Adapter<LocationRecycl
 
     @Override
     public int getItemCount() {
-        return addresses.size() + 2;
+        return addresses.size() + 1;
     }
 
     @NonNull

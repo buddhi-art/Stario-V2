@@ -20,7 +20,12 @@ package com.stario.launcher.ui.utils.animation;
 import android.app.ActivityOptions;
 import android.content.ComponentName;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
@@ -32,17 +37,23 @@ import android.view.Window;
 import android.view.animation.DecelerateInterpolator;
 import android.window.SplashScreen;
 
+import androidx.annotation.ColorInt;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.VisibleForTesting;
 import androidx.dynamicanimation.animation.DynamicAnimation;
 import androidx.dynamicanimation.animation.SpringAnimation;
 import androidx.dynamicanimation.animation.SpringForce;
 
 import com.stario.launcher.activities.launcher.Launcher;
+import com.stario.launcher.apps.LauncherApplication;
 import com.stario.launcher.hidden.RemoteTransitionHelper;
 import com.stario.launcher.themes.ThemedActivity;
 import com.stario.launcher.ui.Measurements;
 import com.stario.launcher.ui.icons.AdaptiveIconView;
+import com.stario.launcher.ui.icons.IconRenderCache;
+import com.stario.launcher.ui.utils.UiUtils;
+import com.stario.launcher.utils.ImageUtils;
 import com.stario.launcher.utils.RootManager;
 import com.stario.launcher.utils.Utils;
 
@@ -54,10 +65,14 @@ public class AppTransitionManager {
     private static final long RETURN_TIMEOUT_MS = 60_000L; // 60 seconds
     private static final long REMOTE_RETURN_GRACE_MS = 5_000L; // Grace window for async Binder return callback
 
+    public static final float HOME_RECESS_SCALE = 0.935f;
+    public static final float HOME_RECESS_ALPHA = 0.82f;
+
     private static final AppTransitionManager INSTANCE = new AppTransitionManager();
 
     private final WeakHashMap<View, SpringAnimation[]> activeViewSprings = new WeakHashMap<>();
 
+    private FloatingIconOverlay activeOverlay;
     private ComponentName lastLaunchedComponent;
     private UserHandle lastLaunchedProfile;
     private String lastLaunchedTransitionName;
@@ -69,6 +84,7 @@ public class AppTransitionManager {
     private WeakReference<View> recentReturnViewRef;
     private long recentReturnTimeMs;
     private WeakReference<ViewGroup> homeContainerRef;
+    private WeakReference<View> homeControllerRef;
     private long lastLaunchTimeMs;
     private boolean pendingReturnFromHome;
     private boolean remoteReturnRegistered;
@@ -80,6 +96,18 @@ public class AppTransitionManager {
     private AppTransitionManager() {
     }
 
+    @VisibleForTesting
+    public static float computeHomeRecessScale(float progress) {
+        float clamped = Math.max(0f, Math.min(1f, progress));
+        return 1f - (1f - HOME_RECESS_SCALE) * clamped;
+    }
+
+    @VisibleForTesting
+    public static float computeHomeRecessAlpha(float progress) {
+        float clamped = Math.max(0f, Math.min(1f, progress));
+        return 1f - (1f - HOME_RECESS_ALPHA) * clamped;
+    }
+
     /**
      * Prepares launch options (scale up / clip reveal / privileged remote transition,
      * source bounds, splash screen style) and records launched app metadata for return transitions.
@@ -89,7 +117,7 @@ public class AppTransitionManager {
                                    @NonNull ComponentName component,
                                    @Nullable View sourceView,
                                    @Nullable Rect[] outSourceBounds) {
-        return prepareAppLaunch(activity, component, null, sourceView, outSourceBounds);
+        return prepareAppLaunch(activity, component, null, sourceView, outSourceBounds, null, Color.TRANSPARENT);
     }
 
     @Nullable
@@ -98,41 +126,84 @@ public class AppTransitionManager {
                                    @Nullable UserHandle profile,
                                    @Nullable View sourceView,
                                    @Nullable Rect[] outSourceBounds) {
+        return prepareAppLaunch(activity, component, profile, sourceView, outSourceBounds, null, Color.TRANSPARENT);
+    }
+
+    @Nullable
+    public Bundle prepareAppLaunch(@NonNull ThemedActivity activity,
+                                   @NonNull ComponentName component,
+                                   @Nullable UserHandle profile,
+                                   @Nullable View sourceView,
+                                   @Nullable Rect[] outSourceBounds,
+                                   @Nullable LauncherApplication application,
+                                   @ColorInt int adaptiveBgColor) {
+        cancelActiveLaunchOverlay();
+
         Rect bounds = extractScreenBounds(sourceView);
         ActivityOptions options = null;
 
         boolean usePrivilegedTransitions = RootManager.getInstance(activity).isRemoteTransitionsEnabled()
                 && !activity.getPackageName().equals(component.getPackageName());
 
+        Bitmap iconBitmap = extractSourceIconBitmap(activity, sourceView, application);
+        int resolvedBgColor = resolveAdaptiveBgColor(activity, application, adaptiveBgColor);
+
         if (sourceView != null && bounds != null) {
-            playTactilePressAnimation(sourceView);
+            float cornerRadiusPx = estimateSourceCornerRadius(sourceView, bounds);
 
             if (usePrivilegedTransitions) {
-                float cornerRadiusPx = estimateSourceCornerRadius(sourceView, bounds);
+                playTactilePressAnimation(sourceView);
                 options = RemoteTransitionHelper.createLaunchOptions(
                         activity,
                         bounds,
                         cornerRadiusPx,
-                        createWallpaperSyncListener(activity)
+                        createWallpaperSyncListener(activity),
+                        component,
+                        iconBitmap,
+                        resolvedBgColor
                 );
             }
 
             if (options == null) {
-                try {
-                    options = ActivityOptions.makeClipRevealAnimation(
+                Bitmap thumbnail = createAdaptiveLaunchThumbnail(sourceView, iconBitmap, resolvedBgColor, cornerRadiusPx);
+                if (thumbnail != null) {
+                    try {
+                        options = ActivityOptions.makeThumbnailScaleUpAnimation(
+                                sourceView, thumbnail, 0, 0);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (options == null) {
+                    try {
+                        options = ActivityOptions.makeClipRevealAnimation(
+                                sourceView,
+                                0,
+                                0,
+                                sourceView.getWidth(),
+                                sourceView.getHeight()
+                        );
+                    } catch (Throwable ignored) {
+                        options = ActivityOptions.makeScaleUpAnimation(
+                                sourceView,
+                                0,
+                                0,
+                                sourceView.getWidth(),
+                                sourceView.getHeight()
+                        );
+                    }
+                }
+
+                if (UiUtils.areAnimationsOn()) {
+                    View recessTarget = (activity instanceof Launcher)
+                            ? ((Launcher) activity).getTransitionController()
+                            : (homeControllerRef != null ? homeControllerRef.get() : null);
+                    activeOverlay = FloatingIconOverlay.launch(
                             sourceView,
-                            0,
-                            0,
-                            sourceView.getWidth(),
-                            sourceView.getHeight()
-                    );
-                } catch (Throwable ignored) {
-                    options = ActivityOptions.makeScaleUpAnimation(
-                            sourceView,
-                            0,
-                            0,
-                            sourceView.getWidth(),
-                            sourceView.getHeight()
+                            recessTarget,
+                            iconBitmap,
+                            resolvedBgColor,
+                            cornerRadiusPx,
+                            () -> activeOverlay = null
                     );
                 }
             }
@@ -168,6 +239,98 @@ public class AppTransitionManager {
         return options != null ? options.toBundle() : null;
     }
 
+    public void cancelActiveLaunchOverlay() {
+        if (activeOverlay != null) {
+            activeOverlay.dismiss();
+            activeOverlay = null;
+        }
+    }
+
+    @ColorInt
+    private int resolveAdaptiveBgColor(@NonNull ThemedActivity activity,
+                                       @Nullable LauncherApplication application,
+                                       @ColorInt int explicitColor) {
+        if (explicitColor != Color.TRANSPARENT) {
+            return explicitColor;
+        }
+        if (application != null) {
+            int extracted = IconRenderCache.getInstance(activity)
+                    .getOrExtractDominantColor(application, Color.TRANSPARENT);
+            if (extracted != Color.TRANSPARENT) {
+                return extracted;
+            }
+        }
+        return activity.getAttributeData(com.google.android.material.R.attr.colorSurfaceContainer);
+    }
+
+    @Nullable
+    private Bitmap extractSourceIconBitmap(@NonNull ThemedActivity activity,
+                                           @Nullable View sourceView,
+                                           @Nullable LauncherApplication application) {
+        LauncherApplication resolvedApp = application;
+        if (resolvedApp == null && sourceView instanceof AdaptiveIconView) {
+            resolvedApp = ((AdaptiveIconView) sourceView).getApplication();
+        }
+        if (resolvedApp != null && resolvedApp.getIcon() != null) {
+            IconRenderCache cache = IconRenderCache.getInstance(activity);
+            int size = Math.max(48, sourceView != null && sourceView.getWidth() > 0
+                    ? sourceView.getWidth() : AdaptiveIconView.getMaxIconSize());
+            boolean badged = !Utils.isMainProfile(resolvedApp.getProfile());
+            boolean paused = cache.isProfilePaused(resolvedApp.getProfile());
+            Bitmap cached = cache.getOrBakeBitmap(
+                    resolvedApp.getInfo().packageName + ":" + resolvedApp.getProfile().hashCode(),
+                    resolvedApp.getIconVersion(),
+                    resolvedApp.getIcon(),
+                    size,
+                    cache.getPathAlgorithm(),
+                    cache.getCornerRadius(),
+                    paused,
+                    badged,
+                    true
+            );
+            if (cached != null) {
+                return cached;
+            }
+        }
+        if (sourceView != null && sourceView.getWidth() > 0 && sourceView.getHeight() > 0) {
+            try {
+                return ImageUtils.toBitmap(sourceView);
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    private Bitmap createAdaptiveLaunchThumbnail(@NonNull View sourceView,
+                                                 @Nullable Bitmap iconBitmap,
+                                                 @ColorInt int bgColor,
+                                                 float cornerRadiusPx) {
+        int w = Math.max(1, sourceView.getWidth());
+        int h = Math.max(1, sourceView.getHeight());
+        try {
+            Bitmap thumbnail = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(thumbnail);
+            Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            paint.setColor(0xFF000000 | bgColor);
+            RectF rect = new RectF(0f, 0f, w, h);
+            canvas.drawRoundRect(rect, cornerRadiusPx, cornerRadiusPx, paint);
+
+            if (iconBitmap != null && !iconBitmap.isRecycled()) {
+                float iconSize = Math.min(w, h) * 0.72f;
+                float left = (w - iconSize) * 0.5f;
+                float top = (h - iconSize) * 0.5f;
+                Rect src = new Rect(0, 0, iconBitmap.getWidth(), iconBitmap.getHeight());
+                RectF dst = new RectF(left, top, left + iconSize, top + iconSize);
+                Paint bmpPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+                canvas.drawBitmap(iconBitmap, src, dst, bmpPaint);
+            }
+            return thumbnail;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     @Nullable
     public Bundle prepareIntentLaunch(@NonNull ThemedActivity activity,
                                       @NonNull Intent intent,
@@ -200,6 +363,8 @@ public class AppTransitionManager {
 
     public void syncRemoteReturnRegistration(@NonNull Launcher launcher, @Nullable ViewGroup homeContainer) {
         this.homeContainerRef = homeContainer != null ? new WeakReference<>(homeContainer) : null;
+        View controllerView = launcher.getTransitionController();
+        this.homeControllerRef = controllerView != null ? new WeakReference<>(controllerView) : null;
         boolean shouldEnable = RootManager.getInstance(launcher).isRemoteTransitionsEnabled();
 
         if (shouldEnable && !remoteReturnRegistered) {
@@ -268,8 +433,13 @@ public class AppTransitionManager {
     public void onReturnToHome(@NonNull Launcher launcher,
                                @Nullable View controller,
                                @Nullable ViewGroup homeContainer) {
+        cancelActiveLaunchOverlay();
+
         if (homeContainer != null) {
             this.homeContainerRef = new WeakReference<>(homeContainer);
+        }
+        if (controller != null) {
+            this.homeControllerRef = new WeakReference<>(controller);
         }
 
         long now = SystemClock.elapsedRealtime();
@@ -295,11 +465,14 @@ public class AppTransitionManager {
 
             if (targetView != null) {
                 if (targetView == container) {
-                    playHomeContainerSettle(container);
+                    if (controller == null || (controller.getScaleX() == 1f && controller.getScaleY() == 1f)) {
+                        playHomeContainerSettle(container);
+                    }
                 } else {
                     playLandmarkReturnAnimation(targetView);
                 }
-            } else if (controller != null && controller.isAttachedToWindow()) {
+            } else if (controller != null && controller.isAttachedToWindow()
+                    && controller.getScaleX() == 1f && controller.getScaleY() == 1f) {
                 playHomeContainerSettle(controller);
             }
         }
@@ -338,14 +511,13 @@ public class AppTransitionManager {
         Window launcherWindow = launcher.getWindow();
         IBinder launcherToken = launcherWindow != null ? launcherWindow.getDecorView().getWindowToken() : null;
 
-        // 1. Direct source view if still visible inside the Launcher window (e.g., pinned icon, Clock, Calendar)
+        // 1. Direct source view if still attached and visible (including drawer/folder/pinned dialog windows)
         WeakReference<View> viewRef = lastLaunchedViewRef != null
                 ? lastLaunchedViewRef
                 : (allowRecentFallback && hasValidRecentReturn() ? recentReturnViewRef : null);
         if (viewRef != null) {
             View cached = viewRef.get();
-            if (cached != null && cached.isAttachedToWindow() && cached.isShown()
-                    && (launcherToken == null || cached.getWindowToken() == launcherToken)) {
+            if (cached != null && cached.isAttachedToWindow() && cached.isShown()) {
                 return cached;
             }
         }
@@ -429,10 +601,11 @@ public class AppTransitionManager {
         view.animate().cancel();
 
         boolean isCompact = isCompactIconView(view);
-        float startScale = isCompact ? 1.18f : 1.06f;
-        float stiffness = isCompact ? 320f : 350f;
-        float damping = isCompact ? 0.65f : 0.75f;
+        float startScale = isCompact ? 1.24f : 1.07f;
+        float stiffness = isCompact ? 340f : 360f;
+        float damping = isCompact ? 0.68f : 0.78f;
 
+        view.setVisibility(View.VISIBLE);
         view.setAlpha(1.0f);
         startSpringSettle(view, startScale, 1.0f, stiffness, damping);
     }

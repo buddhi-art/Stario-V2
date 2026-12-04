@@ -19,24 +19,97 @@ package com.stario.launcher;
 
 import android.app.Application;
 import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.annotation.VisibleForTesting;
 import androidx.lifecycle.DefaultLifecycleObserver;
 import androidx.lifecycle.LifecycleOwner;
 import androidx.lifecycle.ProcessLifecycleOwner;
 
 import com.stario.launcher.apps.ProfileManager;
+import com.stario.launcher.controlpanel.overlay.ControlPanelHost;
+import com.stario.launcher.controlpanel.root.PersistentRootShell;
 import com.stario.launcher.preferences.Entry;
 import com.stario.launcher.preferences.Vibrations;
 import com.stario.launcher.ui.Measurements;
+import com.stario.launcher.ui.dialogs.DialogBackgroundDimmingController;
+import com.stario.launcher.ui.icons.IconRenderCache;
+import com.stario.launcher.utils.RootManager;
+import com.topjohnwu.superuser.Shell;
 
 import org.chickenhook.restrictionbypass.Unseal;
 
+import java.util.ArrayList;
+import java.util.List;
+
 public class Stario extends Application {
+    static {
+        Shell.enableVerboseLogging = BuildConfig.DEBUG;
+        Shell.setDefaultBuilder(Shell.Builder.create().setTimeout(10));
+    }
+
+    private static final String CRASH_TIMESTAMPS_KEY = "com.stario.STARTUP_CRASH_TIMESTAMPS";
+    private static final long CRASH_WINDOW_MS = 15_000L;
+    private static final int CRASH_THRESHOLD = 3;
+    private static final long HEALTHY_UPTIME_CLEAR_MS = 12_000L;
+
+    public static final class CrashLoopResult {
+        public final boolean enterSafeMode;
+        public final String nextSerializedTimestamps;
+
+        public CrashLoopResult(boolean enterSafeMode, String nextSerializedTimestamps) {
+            this.enterSafeMode = enterSafeMode;
+            this.nextSerializedTimestamps = nextSerializedTimestamps;
+        }
+    }
+
+    @VisibleForTesting
+    public static CrashLoopResult recordAndEvaluateCrashLoop(@Nullable String serializedTimestamps,
+                                                             long nowMs,
+                                                             long windowMs,
+                                                             int threshold) {
+        List<Long> kept = new ArrayList<>();
+        if (serializedTimestamps != null && !serializedTimestamps.isEmpty()) {
+            String[] parts = serializedTimestamps.split(",");
+            for (String part : parts) {
+                String trimmed = part.trim();
+                if (trimmed.isEmpty()) {
+                    continue;
+                }
+                try {
+                    long ts = Long.parseLong(trimmed);
+                    if (nowMs >= ts && (nowMs - ts) <= windowMs) {
+                        kept.add(ts);
+                    }
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        kept.add(nowMs);
+
+        if (kept.size() >= threshold) {
+            return new CrashLoopResult(true, "");
+        }
+
+        StringBuilder next = new StringBuilder();
+        for (int i = 0; i < kept.size(); i++) {
+            if (i > 0) {
+                next.append(',');
+            }
+            next.append(kept.get(i));
+        }
+        return new CrashLoopResult(false, next.toString());
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
+
+        installCrashLoopGuard();
 
         try {
             Unseal.unseal();
@@ -45,7 +118,13 @@ public class Stario extends Application {
         }
 
         Vibrations.from(this);
+        IconRenderCache.getInstance(this);
         ProfileManager.from(this);
+        if (RootManager.getInstance(this).isRootModeEnabled()) {
+            PersistentRootShell.INSTANCE.warmUpAsync();
+        }
+        ControlPanelHost.INSTANCE.syncThemeFromContext(this);
+        ControlPanelHost.INSTANCE.ensureServiceRunning(this);
 
         ProcessLifecycleOwner.get()
                 .getLifecycle()
@@ -57,6 +136,46 @@ public class Stario extends Application {
                         }
                     }
                 });
+    }
+
+    private void installCrashLoopGuard() {
+        final SharedPreferences settings = getSettings();
+        final Handler handler = new Handler(Looper.getMainLooper());
+        handler.postDelayed(() -> {
+            if (settings.contains(CRASH_TIMESTAMPS_KEY)) {
+                settings.edit().remove(CRASH_TIMESTAMPS_KEY).apply();
+            }
+        }, HEALTHY_UPTIME_CLEAR_MS);
+
+        final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
+            try {
+                long now = System.currentTimeMillis();
+                String existing = settings.getString(CRASH_TIMESTAMPS_KEY, "");
+                CrashLoopResult eval = recordAndEvaluateCrashLoop(
+                        existing, now, CRASH_WINDOW_MS, CRASH_THRESHOLD);
+                SharedPreferences.Editor editor = settings.edit()
+                        .putString(CRASH_TIMESTAMPS_KEY, eval.nextSerializedTimestamps);
+                if (eval.enterSafeMode) {
+                    editor.putBoolean(DialogBackgroundDimmingController.LOW_SPEC_KEY, true);
+                    getSharedPreferences(Entry.ROOT).edit()
+                            .putBoolean(RootManager.PREF_ROOT_REMOTE_TRANSITIONS, false)
+                            .commit();
+                }
+                editor.commit();
+            } catch (Throwable ignored) {
+            }
+            if (previous != null) {
+                previous.uncaughtException(thread, throwable);
+            }
+        });
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+
+        IconRenderCache.getInstance(this).onTrimMemory(level);
     }
 
     //warn the usage of malformed preference stores

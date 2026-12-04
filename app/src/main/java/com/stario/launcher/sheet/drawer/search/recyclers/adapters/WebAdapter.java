@@ -35,14 +35,8 @@ import android.widget.TextView;
 import android.window.SplashScreen;
 
 import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
 import androidx.recyclerview.widget.RecyclerView;
 
-import com.bumptech.glide.Glide;
-import com.bumptech.glide.load.DataSource;
-import com.bumptech.glide.load.engine.GlideException;
-import com.bumptech.glide.request.RequestListener;
-import com.bumptech.glide.request.target.Target;
 import com.stario.launcher.R;
 import com.stario.launcher.exceptions.Unauthorized;
 import com.stario.launcher.preferences.Entry;
@@ -286,25 +280,7 @@ public class WebAdapter extends AbstractSearchListAdapter<WebAdapter.ViewHolder>
 
             Matcher baseMatcher = BASE_URL_REGEX.matcher(entry.url);
 
-            if (baseMatcher.find() && !activity.isDestroyed()) {
-                Glide.with(activity)
-                        .load("https://f" + (int) Math.floor(Math.random() * 9 + 1) + ".allesedv.com/32/" + baseMatcher.group(1))
-                        .listener(new RequestListener<>() {
-                            @Override
-                            public boolean onLoadFailed(@Nullable GlideException e, @Nullable Object model, @NonNull Target<Drawable> target, boolean isFirstResource) {
-                                return false;
-                            }
-
-                            @Override
-                            public boolean onResourceReady(@NonNull Drawable resource, @NonNull Object model, Target<Drawable> target, @NonNull DataSource dataSource, boolean isFirstResource) {
-                                viewHolder.favicon.setVisibility(View.VISIBLE);
-                                viewHolder.favicon.setImageDrawable(resource);
-
-                                return true;
-                            }
-                        })
-                        .into(viewHolder.favicon);
-
+            if (baseMatcher.find()) {
                 viewHolder.breadcrumbs.setText(getBreadcrumbString(baseMatcher.group(1), entry.url));
             }
 

@@ -19,8 +19,17 @@ package com.stario.launcher.services;
 
 import android.view.accessibility.AccessibilityEvent;
 
+import com.stario.launcher.controlpanel.overlay.ControlPanelHost;
+
 public class AccessibilityService extends android.accessibilityservice.AccessibilityService {
     public static final int LOCK = 17467821;
+
+    @Override
+    protected void onServiceConnected() {
+        super.onServiceConnected();
+        ControlPanelHost.INSTANCE.registerAccessibilityService(this);
+        ControlPanelHost.INSTANCE.ensureServiceRunning(this);
+    }
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
@@ -31,5 +40,11 @@ public class AccessibilityService extends android.accessibilityservice.Accessibi
 
     @Override
     public void onInterrupt() {
+    }
+
+    @Override
+    public void onDestroy() {
+        ControlPanelHost.INSTANCE.registerAccessibilityService(null);
+        super.onDestroy();
     }
 }

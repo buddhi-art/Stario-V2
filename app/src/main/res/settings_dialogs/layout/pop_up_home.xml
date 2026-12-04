@@ -166,6 +166,157 @@
                     android:layout_marginLeft="10dp"
                     android:layout_marginBottom="10dp"
                     android:fontFamily="@font/dm_sans_regular"
+                    android:paddingTop="32dp"
+                    android:text="@string/home_apps_section"
+                    android:textColor="?attr/colorSecondary"
+                    android:textSize="16sp" />
+
+                <carbon.widget.LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:divider="@drawable/transparent_divider_small"
+                    android:orientation="vertical"
+                    android:showDividers="middle"
+                    android:transitionGroup="true"
+                    app:carbon_cornerRadius="20dp">
+
+                    <carbon.widget.RelativeLayout
+                        android:id="@+id/home_workspace_container"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/ripple"
+                        android:padding="7dp"
+                        app:carbon_cornerRadius="5dp">
+
+                        <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/home_workspace"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:clickable="false"
+                            android:drawableStart="@drawable/ic_home"
+                            android:drawablePadding="10dp"
+                            android:fontFamily="@font/dm_sans_medium"
+                            android:letterSpacing="-0.03"
+                            android:paddingStart="8dp"
+                            android:paddingEnd="8dp"
+                            android:text="@string/home_workspace_visible"
+                            android:textColor="?attr/colorOnSurface"
+                            android:textSize="20sp" />
+
+                    </carbon.widget.RelativeLayout>
+
+                    <carbon.widget.RelativeLayout
+                        android:id="@+id/home_labels_container"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/ripple"
+                        android:padding="7dp"
+                        app:carbon_cornerRadius="5dp">
+
+                        <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/home_labels"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:clickable="false"
+                            android:drawableStart="@drawable/ic_label"
+                            android:drawablePadding="10dp"
+                            android:fontFamily="@font/dm_sans_medium"
+                            android:letterSpacing="-0.03"
+                            android:paddingStart="8dp"
+                            android:paddingEnd="8dp"
+                            android:text="@string/home_show_labels"
+                            android:textColor="?attr/colorOnSurface"
+                            android:textSize="20sp" />
+
+                    </carbon.widget.RelativeLayout>
+
+                    <carbon.widget.LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/ripple"
+                        android:gravity="center_vertical"
+                        android:orientation="vertical"
+                        android:paddingStart="15dp"
+                        android:paddingTop="10dp"
+                        android:paddingEnd="15dp"
+                        android:paddingBottom="6dp"
+                        app:carbon_cornerRadius="5dp">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <ImageView
+                                android:layout_width="24dp"
+                                android:layout_height="24dp"
+                                android:src="@drawable/ic_icons" />
+
+                            <TextView
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="10dp"
+                                android:layout_weight="1"
+                                android:fontFamily="@font/dm_sans_medium"
+                                android:letterSpacing="-0.03"
+                                android:text="@string/home_icon_size"
+                                android:textColor="?attr/colorOnSurface"
+                                android:textSize="20sp" />
+
+                            <TextView
+                                android:id="@+id/home_icon_size_value"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:fontFamily="@font/dm_sans_medium"
+                                android:textColor="?attr/colorPrimary"
+                                android:textSize="14sp" />
+
+                        </LinearLayout>
+
+                        <com.google.android.material.slider.Slider
+                            android:id="@+id/home_icon_size_slider"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:padding="0dp"
+                            app:labelBehavior="gone"
+                            app:tickVisible="false" />
+
+                    </carbon.widget.LinearLayout>
+
+                    <carbon.widget.RelativeLayout
+                        android:id="@+id/notification_dots_container"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/ripple"
+                        android:padding="7dp"
+                        app:carbon_cornerRadius="5dp">
+
+                        <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/notification_dots"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:clickable="false"
+                            android:drawableStart="@drawable/ic_qs_notifications"
+                            android:drawablePadding="10dp"
+                            android:fontFamily="@font/dm_sans_medium"
+                            android:letterSpacing="-0.03"
+                            android:paddingStart="8dp"
+                            android:paddingEnd="8dp"
+                            android:text="@string/notification_dots"
+                            android:textColor="?attr/colorOnSurface"
+                            android:textSize="20sp" />
+
+                    </carbon.widget.RelativeLayout>
+
+                </carbon.widget.LinearLayout>
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginLeft="10dp"
+                    android:layout_marginBottom="10dp"
+                    android:fontFamily="@font/dm_sans_regular"
                     android:paddingTop="40dp"
                     android:text="@string/clock"
                     android:textColor="?attr/colorSecondary"

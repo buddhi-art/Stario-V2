@@ -17,12 +17,9 @@
 
 package com.stario.launcher.activities.launcher.widgets;
 
-import android.animation.ObjectAnimator;
-import android.animation.ValueAnimator;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.view.View;
-import android.view.animation.LinearInterpolator;
 
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
@@ -83,12 +80,6 @@ public class SearchWidget {
                 });
         background.setPivotX(background.getWidth() / 2f);
         background.setPivotY(background.getHeight() / 2f);
-
-        ObjectAnimator rotate = ObjectAnimator.ofFloat(background, View.ROTATION, 0f, 360f);
-        rotate.setDuration(50000);
-        rotate.setRepeatCount(ValueAnimator.INFINITE);
-        rotate.setInterpolator(new LinearInterpolator());
-        rotate.start();
 
         root.setOnTouchListener(SheetsFocusController.createClickTouchListener(
                 view1 -> {

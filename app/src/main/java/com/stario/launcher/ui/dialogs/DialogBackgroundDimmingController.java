@@ -54,7 +54,8 @@ public class DialogBackgroundDimmingController
     private static final String TAG = "DialogBackgroundBlurController";
     private static final int MAX_BACKGROUND_ALPHA_LOW_SPEC = 240;
     private static final int MAX_BACKGROUND_ALPHA = 190;
-    private static final int MAX_BLUR_SIZE = 100;
+    private static final int MAX_BLUR_SIZE = 48;
+    private static final int BLUR_STEP_QUANTUM = 4;
 
     private final BroadcastReceiver batterySaverReceiver;
     private final SharedPreferences settings;
@@ -116,7 +117,7 @@ public class DialogBackgroundDimmingController
                     }
 
                     if (Utils.isMinimumSDK(Build.VERSION_CODES.S)) {
-                        int blurRadius = Math.max(0, (int) (MAX_BLUR_SIZE * factor));
+                        int blurRadius = computeQuantizedBlurRadius(factor, false);
 
                         if (blurRadius != lastBlurStep) {
                             controller.window.setBackgroundBlurRadius(blurRadius);
@@ -155,6 +156,23 @@ public class DialogBackgroundDimmingController
         }
 
         return null;
+    }
+
+    @androidx.annotation.VisibleForTesting
+    public static int computeQuantizedBlurRadius(float factor, boolean limitedResources) {
+        if (limitedResources || factor <= 0f) {
+            return 0;
+        }
+        float clamped = Math.min(1f, factor);
+        int raw = Math.round(MAX_BLUR_SIZE * clamped);
+        if (raw <= 0) {
+            return 0;
+        }
+        if (raw >= MAX_BLUR_SIZE) {
+            return MAX_BLUR_SIZE;
+        }
+        int quantized = ((raw + BLUR_STEP_QUANTUM / 2) / BLUR_STEP_QUANTUM) * BLUR_STEP_QUANTUM;
+        return Math.max(BLUR_STEP_QUANTUM, Math.min(MAX_BLUR_SIZE, quantized));
     }
 
     private boolean hook(Dialog dialog) {

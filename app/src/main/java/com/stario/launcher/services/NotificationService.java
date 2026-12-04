@@ -23,6 +23,8 @@ import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 import android.util.Log;
 
+import com.stario.launcher.controlpanel.data.ControlPanelMediaRepository;
+
 import java.util.HashMap;
 
 public class NotificationService extends NotificationListenerService {
@@ -63,6 +65,10 @@ public class NotificationService extends NotificationListenerService {
     @Override
     public void onListenerConnected() {
         instance = this;
+        try {
+            ControlPanelMediaRepository.Companion.getInstance(getApplicationContext()).refreshSessions();
+        } catch (Throwable ignored) {
+        }
 
         try {
             Intent intent = new Intent();

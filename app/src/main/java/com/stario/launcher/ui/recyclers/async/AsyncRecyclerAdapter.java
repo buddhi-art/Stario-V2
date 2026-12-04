@@ -46,7 +46,7 @@ public abstract class AsyncRecyclerAdapter<AVH extends AsyncRecyclerAdapter.Asyn
     protected final static int DEFAULT_VIEW_TYPE = 0;
 
     private final static int NO_LIMIT = -1;
-    private final static int MAX_POOL_SIZE = 20;
+    private final static int MAX_POOL_SIZE = 36;
 
     private final AsyncLayoutInflater layoutInflater;
     private final Activity activity;
@@ -155,13 +155,25 @@ public abstract class AsyncRecyclerAdapter<AVH extends AsyncRecyclerAdapter.Asyn
         protected abstract void onInflated();
     }
 
-    public int approximateRecyclerHeight() {
-        if (holderHeight == AsyncViewHolder.HEIGHT_UNMEASURED) {
-            return AsyncViewHolder.HEIGHT_UNMEASURED;
-        }
+    protected void resetHolderHeight() {
+        this.holderHeight = AsyncViewHolder.HEIGHT_UNMEASURED;
+        this.approximatedRecyclerHeight = AsyncViewHolder.HEIGHT_UNMEASURED;
+    }
 
+    public int approximateRecyclerHeight() {
         if (recyclerView == null) {
             return approximatedRecyclerHeight;
+        }
+
+        if (holderHeight == AsyncViewHolder.HEIGHT_UNMEASURED && recyclerView.getChildCount() > 0) {
+            View child = recyclerView.getChildAt(0);
+            if (child != null && child.getMeasuredHeight() > 0) {
+                holderHeight = child.getMeasuredHeight();
+            }
+        }
+
+        if (holderHeight == AsyncViewHolder.HEIGHT_UNMEASURED) {
+            return AsyncViewHolder.HEIGHT_UNMEASURED;
         }
 
         int size = getTotalItemCount();
@@ -258,11 +270,16 @@ public abstract class AsyncRecyclerAdapter<AVH extends AsyncRecyclerAdapter.Asyn
                 limit++;
 
                 if (limit <= getTotalItemCount()) {
+                    final int insertedPosition = limit - 1;
                     if (recyclerView != null) {
                         if (recyclerView.isComputingLayout()) {
-                            recyclerView.post(() -> notifyItemInserted(limit));
+                            recyclerView.post(() -> {
+                                if (insertedPosition < getItemCount()) {
+                                    notifyItemInserted(insertedPosition);
+                                }
+                            });
                         } else {
-                            notifyItemInserted(limit);
+                            notifyItemInserted(insertedPosition);
                         }
                     }
                 } else {

@@ -17,19 +17,23 @@
 
 package com.stario.launcher.apps;
 
+import android.content.ComponentName;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.LauncherActivityInfo;
 import android.content.pm.LauncherApps;
+import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.os.UserHandle;
 import android.view.View;
 
+import androidx.annotation.ColorInt;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.stario.launcher.themes.ThemedActivity;
+import com.stario.launcher.ui.icons.IconRenderCache;
 import com.stario.launcher.ui.utils.animation.AppTransitionManager;
 import com.stario.launcher.utils.Utils;
 
@@ -48,6 +52,11 @@ public class LauncherApplication implements Comparable<LauncherApplication> {
     UserHandle handle;
     Drawable icon;
     int notificationCount;
+    @Nullable
+    volatile ComponentName componentName;
+    @ColorInt
+    volatile int adaptiveBgColor = Color.TRANSPARENT;
+    volatile int iconVersion = 1;
 
     public LauncherApplication(@NonNull ApplicationInfo info, @NonNull UserHandle handle, @NonNull String label) {
         this.info = info;
@@ -64,17 +73,45 @@ public class LauncherApplication implements Comparable<LauncherApplication> {
     }
 
     public void launch(ThemedActivity activity, @Nullable View sourceView) {
-        LauncherActivityInfo info = Utils.getMainActivity(activity, getInfo().packageName, handle);
+        ComponentName targetComponent = this.componentName;
+        if (targetComponent == null) {
+            LauncherActivityInfo activityInfo = Utils.getMainActivity(activity, getInfo().packageName, handle);
+            if (activityInfo != null) {
+                targetComponent = activityInfo.getComponentName();
+                this.componentName = targetComponent;
+            }
+        }
 
-        if (info != null) {
+        if (targetComponent != null) {
+            int bgColor = IconRenderCache.getInstance(activity)
+                    .getOrExtractDominantColor(this, Color.TRANSPARENT);
             Rect[] sourceBoundsHolder = new Rect[1];
             Bundle options = AppTransitionManager.getInstance()
-                    .prepareAppLaunch(activity, info.getComponentName(), handle, sourceView, sourceBoundsHolder);
+                    .prepareAppLaunch(activity, targetComponent, handle, sourceView, sourceBoundsHolder, this, bgColor);
 
-            activity.getSystemService(LauncherApps.class)
-                    .startMainActivity(info.getComponentName(),
-                            handle, sourceBoundsHolder[0], options);
+            LauncherApps launcherApps = activity.getSystemService(LauncherApps.class);
+            if (launcherApps != null) {
+                launcherApps.startMainActivity(targetComponent, handle, sourceBoundsHolder[0], options);
+            }
         }
+    }
+
+    @Nullable
+    public ComponentName getComponentName() {
+        return componentName;
+    }
+
+    @ColorInt
+    public int getAdaptiveBgColor() {
+        return adaptiveBgColor;
+    }
+
+    public void setAdaptiveBgColor(@ColorInt int color) {
+        this.adaptiveBgColor = color;
+    }
+
+    public int getIconVersion() {
+        return iconVersion;
     }
 
     @NonNull

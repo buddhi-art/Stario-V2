@@ -229,7 +229,7 @@ class PinnedAppsAdapter extends RecyclerApplicationAdapter {
 
     @Override
     public int getItemViewType(int position) {
-        if (position == itemCount - 1 && category.getSize() - position - 1 > 0) {
+        if (category != null && position == itemCount - 1 && category.getSize() - position - 1 > 0) {
             return GROUP_VIEW_TYPE;
         }
 

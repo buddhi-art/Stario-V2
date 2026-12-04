@@ -45,6 +45,14 @@ public class GlanceConstraintLayout extends ConstraintLayout {
     private float fraction;
     private Path clipPath;
 
+    private final RectF clipRect = new RectF();
+    private final float[] clipRadii = new float[8];
+    private int lastClipWidth = -1;
+    private int lastClipHeight = -1;
+    private float lastScaleY = Float.NaN;
+    private float lastFraction = Float.NaN;
+    private float lastMaxRadius = Float.NaN;
+
     public GlanceConstraintLayout(Context context) {
         super(context);
 
@@ -64,8 +72,6 @@ public class GlanceConstraintLayout extends ConstraintLayout {
     }
 
     private void init(AttributeSet attrs, int defStyleAttr) {
-        setLayerType(LAYER_TYPE_HARDWARE, null);
-
         minRadius = Measurements.dpToPx(30);
         maxRadius = RADIUS_AUTO;
         fraction = 1;
@@ -133,25 +139,45 @@ public class GlanceConstraintLayout extends ConstraintLayout {
     }
 
     private void buildClipPath() {
+        int width = getWidth();
+        int height = getHeight();
+        float safeScaleY = Math.max(0.01f, getScaleY());
+
+        if (width == lastClipWidth
+                && height == lastClipHeight
+                && Float.compare(safeScaleY, lastScaleY) == 0
+                && Float.compare(fraction, lastFraction) == 0
+                && Float.compare(maxRadius, lastMaxRadius) == 0) {
+            return;
+        }
+
+        lastClipWidth = width;
+        lastClipHeight = height;
+        lastScaleY = safeScaleY;
+        lastFraction = fraction;
+        lastMaxRadius = maxRadius;
+
         clipPath.reset();
 
-        float maxRadius = this.maxRadius == RADIUS_AUTO ? Math.min(getMeasuredHeight(),
-                getMeasuredWidth()) * getScaleY() * 0.5f : this.maxRadius;
-        float radius = fraction * maxRadius + (1 - fraction) * minRadius;
+        float effectiveMaxRadius = this.maxRadius == RADIUS_AUTO ? Math.min(getMeasuredHeight(),
+                getMeasuredWidth()) * safeScaleY * 0.5f : this.maxRadius;
+        float radius = fraction * effectiveMaxRadius + (1 - fraction) * minRadius;
 
-        radius = Math.min(radius, getWidth() / 2f);
-        radius = Math.min(radius, getHeight() / 2f * getScaleY());
+        radius = Math.min(radius, width / 2f);
+        radius = Math.min(radius, height / 2f * safeScaleY);
 
-        float radiusY = radius / getScaleY();
+        float radiusY = radius / safeScaleY;
 
-        clipPath.addRoundRect(
-                new RectF(0, 0, getWidth(), getHeight()),
-                new float[]{
-                        radius, radiusY,
-                        radius, radiusY,
-                        radius, radiusY,
-                        radius, radiusY
-                },
-                Path.Direction.CW);
+        clipRect.set(0f, 0f, width, height);
+        clipRadii[0] = radius;
+        clipRadii[1] = radiusY;
+        clipRadii[2] = radius;
+        clipRadii[3] = radiusY;
+        clipRadii[4] = radius;
+        clipRadii[5] = radiusY;
+        clipRadii[6] = radius;
+        clipRadii[7] = radiusY;
+
+        clipPath.addRoundRect(clipRect, clipRadii, Path.Direction.CW);
     }
 }

@@ -68,7 +68,10 @@ public class List extends ListDrawerPage {
         LayoutSizeObserver.attach(fastScroller, LayoutSizeObserver.WIDTH, new LayoutSizeObserver.OnChange() {
             @Override
             public void onChange(View view, int watchFlags, Rect rect) {
-                manager.setSpanCount(getColumnCount(rect.width()));
+                int iconSizeDp = activity.getApplicationContext()
+                        .getSharedPreferences(com.stario.launcher.preferences.Entry.DRAWER)
+                        .getInt(ListAdapter.DRAWER_ICON_SIZE_DP, ListAdapter.DEFAULT_ICON_SIZE_DP);
+                manager.setSpanCount(getColumnCount(rect.width(), iconSizeDp));
             }
         });
 
@@ -131,7 +134,13 @@ public class List extends ListDrawerPage {
         }
 
         ProfileApplicationManager applicationManager = ProfileManager.getInstance().getProfile(handle);
-        AsyncRecyclerAdapter<?> adapter = new ListAdapter(activity, applicationManager);
+        ListAdapter adapter = new ListAdapter(activity, applicationManager);
+        adapter.setOnDrawerStyleChangedListener(() -> {
+            if (drawer.getLayoutManager() instanceof AutoGridLayoutManager && fastScroller.getWidth() > 0) {
+                ((AutoGridLayoutManager) drawer.getLayoutManager()).setSpanCount(
+                        getColumnCount(fastScroller.getWidth(), adapter.getDrawerIconSizeDp()));
+            }
+        });
         LayoutSizeObserver.attach(drawer, LayoutSizeObserver.WIDTH, new LayoutSizeObserver.OnChange() {
             final ObservableObject<Integer> columnCount;
 
@@ -142,7 +151,7 @@ public class List extends ListDrawerPage {
 
             @Override
             public void onChange(View view, int watchFlags, Rect rect) {
-                columnCount.updateObject(getColumnCount(rect.width()));
+                columnCount.updateObject(getColumnCount(rect.width(), adapter.getDrawerIconSizeDp()));
             }
         });
         adapter.setRecyclerHeightApproximationListener(height -> {

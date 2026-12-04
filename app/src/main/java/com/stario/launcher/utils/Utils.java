@@ -67,10 +67,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 public class Utils {
     public static final String USER_AGENT = "Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/W.X.Y.Z Mobile Safari/537.36 (compatible; Googlebot/2.1; +https://www.google.com/bot.html)";
-    public static final String APP_USER_AGENT = "Stario/" + BuildConfig.VERSION_NAME + " (" + BuildConfig.APPLICATION_ID + ")";
+    public static final String APP_USER_AGENT = "Stario-Client/1.0";
 
     private static final String TAG = "com.stario.Utils";
-    private static final int IP_LOOKUP_TIMEOUT = 5_000;
     private static final int CPU_COUNT = Runtime.getRuntime().availableProcessors();
     private static final int POOL_SIZE = Math.max(2, Math.min(4, CPU_COUNT));
     private static final ExecutorService executorPool = createExecutorPool();
@@ -97,12 +96,6 @@ public class Utils {
         executor.allowCoreThreadTimeOut(true);
         return executor;
     }
-    private static final String[] IPV4_APIS = {
-            "https://checkip.amazonaws.com/",
-            "https://ipv4.icanhazip.com/",
-            "https://ipv4.seeip.org",
-            "https://api.ipify.org/"
-    };
     private static final Set<String> IMPERIAL_COUNTRIES = new HashSet<>(Arrays.asList(
             "US", // United States
             "PW", // Palau
@@ -232,39 +225,6 @@ public class Utils {
         return activeNetworkInfo != null && activeNetworkInfo.isConnected();
     }
 
-    public static String getPublicIPAddress() {
-        for (String api : IPV4_APIS) {
-            HttpURLConnection connection = null;
-            try {
-                connection = (HttpURLConnection) new URL(api).openConnection();
-                connection.setConnectTimeout(IP_LOOKUP_TIMEOUT);
-                connection.setReadTimeout(IP_LOOKUP_TIMEOUT);
-                connection.setRequestMethod("GET");
-                connection.addRequestProperty("User-Agent", APP_USER_AGENT);
-
-                int responseCode = connection.getResponseCode();
-                if (responseCode == HttpURLConnection.HTTP_OK) {
-                    try (BufferedReader reader = new BufferedReader(
-                            new InputStreamReader(connection.getInputStream(),
-                                    StandardCharsets.UTF_8))) {
-                        String line = reader.readLine();
-                        if (line != null && !line.isBlank()) {
-                            return line.trim();
-                        }
-                    }
-                }
-            } catch (Exception exception) {
-                Log.e(TAG, "getPublicIPAddress: ", exception);
-            } finally {
-                if (connection != null) {
-                    connection.disconnect();
-                }
-            }
-        }
-
-        return null;
-    }
-
     public static String readStream(InputStream inputStream) throws IOException {
         StringBuilder builder = new StringBuilder();
 
@@ -324,8 +284,11 @@ public class Utils {
 
                 while (stringColonSplitter.hasNext()) {
                     String accessibilityService = stringColonSplitter.next();
-
-                    if (accessibilityService.equalsIgnoreCase(service)) {
+                    ComponentName parsed = ComponentName.unflattenFromString(accessibilityService);
+                    if (accessibilityService.equalsIgnoreCase(service) ||
+                            (parsed != null &&
+                                    TextUtils.equals(BuildConfig.APPLICATION_ID, parsed.getPackageName()) &&
+                                    TextUtils.equals(AccessibilityService.class.getName(), parsed.getClassName()))) {
                         return true;
                     }
                 }

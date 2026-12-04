@@ -43,11 +43,14 @@ import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.stario.launcher.R;
+import com.stario.launcher.activities.launcher.widgets.home.HomeAppPickerDialog;
 import com.stario.launcher.apps.LauncherApplication;
 import com.stario.launcher.apps.ProfileApplicationManager;
 import com.stario.launcher.apps.ProfileManager;
+import com.stario.launcher.apps.home.HomeWorkspaceManager;
 import com.stario.launcher.apps.popup.ApplicationCustomizationDialog;
 import com.stario.launcher.preferences.Vibrations;
+import com.stario.launcher.services.NotificationDotManager;
 import com.stario.launcher.sheet.SheetsFocusController;
 import com.stario.launcher.themes.ThemedActivity;
 import com.stario.launcher.ui.Measurements;
@@ -69,8 +72,22 @@ public abstract class RecyclerApplicationAdapter
     protected static final int ONLY_ICON_LAYOUT = 1;
 
     private final boolean showLabels;
+    private boolean dynamicLabelsVisible;
+    private int iconSizeDp = 60;
     private final ThemedActivity activity;
     private final ItemTouchHelper itemTouchHelper;
+    private final NotificationDotManager dotManager;
+    private RecyclerView attachedRecyclerView;
+    private final NotificationDotManager.Listener dotListener = () -> {
+        if (attachedRecyclerView != null) {
+            attachedRecyclerView.post(() -> {
+                int count = getItemCount();
+                if (count > 0) {
+                    notifyItemRangeChanged(0, count);
+                }
+            });
+        }
+    };
 
     public RecyclerApplicationAdapter(ThemedActivity activity) {
         this(activity, true, null, InflationType.ASYNC);
@@ -107,10 +124,38 @@ public abstract class RecyclerApplicationAdapter
         super(activity, type);
 
         this.showLabels = showLabel;
+        this.dynamicLabelsVisible = showLabel;
         this.activity = activity;
         this.itemTouchHelper = itemTouchHelper;
+        this.dotManager = NotificationDotManager.getInstance(activity);
 
         setHasStableIds(true);
+    }
+
+    @Override
+    public void onAttachedToRecyclerView(@NonNull RecyclerView recyclerView) {
+        super.onAttachedToRecyclerView(recyclerView);
+        this.attachedRecyclerView = recyclerView;
+        dotManager.addListener(dotListener);
+    }
+
+    @Override
+    public void onDetachedFromRecyclerView(@NonNull RecyclerView recyclerView) {
+        dotManager.removeListener(dotListener);
+        this.attachedRecyclerView = null;
+        super.onDetachedFromRecyclerView(recyclerView);
+    }
+
+    public void setIconSizeDp(int iconSizeDp) {
+        this.iconSizeDp = Math.max(36, Math.min(96, iconSizeDp));
+    }
+
+    public void setLabelsVisible(boolean labelsVisible) {
+        this.dynamicLabelsVisible = labelsVisible;
+    }
+
+    public boolean areLabelsVisible() {
+        return showLabels && dynamicLabelsVisible;
     }
 
     public class ApplicationViewHolder extends AsyncViewHolder {
@@ -245,6 +290,24 @@ public abstract class RecyclerApplicationAdapter
                     }));
 
             if (allowApplicationStateEditing()) {
+                HomeWorkspaceManager workspaceManager = HomeWorkspaceManager.getInstance(activity);
+                boolean onHome = workspaceManager.isAppOnHomeRoot(application);
+                menu.add(new PopupMenu.Item(
+                        resources.getString(onHome ? R.string.remove_from_home : R.string.add_to_home),
+                        ResourcesCompat.getDrawable(resources,
+                                onHome ? R.drawable.ic_close : R.drawable.ic_add, activity.getTheme()),
+                        view -> {
+                            if (onHome) {
+                                workspaceManager.removeAppFromHomeRoot(application);
+                            } else {
+                                workspaceManager.addApp(application);
+                            }
+                        }));
+
+                menu.add(new PopupMenu.Item(resources.getString(R.string.add_to_folder),
+                        ResourcesCompat.getDrawable(resources, R.drawable.ic_category, activity.getTheme()),
+                        view -> HomeAppPickerDialog.showFolderChooserForApp(activity, application)));
+
                 menu.add(new PopupMenu.Item(resources.getString(R.string.customize),
                         ResourcesCompat.getDrawable(resources, R.drawable.ic_edit, activity.getTheme()),
                         view -> new ApplicationCustomizationDialog(activity, application).show()));
@@ -288,11 +351,12 @@ public abstract class RecyclerApplicationAdapter
                                     : 0,
                             Measurements.isLandscape() ? 0
                                     : (
-                                    label == null ? 0
+                                    (label == null || label.getVisibility() != View.VISIBLE) ? 0
                                             : (
                                             label.getMeasuredHeight()
                                                     * label.getLineCount()
-                                                    / label.getMaxLines())
+                                                    / Math.max(1, label.getMaxLines())
+                                    )
                             ) + Measurements.dpToPx(10),
                             Measurements.isLandscape() ?
                                     ((label != null ? label.getMeasuredWidth() : 0) -
@@ -388,12 +452,32 @@ public abstract class RecyclerApplicationAdapter
     public void onBind(@NonNull ApplicationViewHolder viewHolder, int index) {
         LauncherApplication application = getApplication(index);
 
+        if (viewHolder.label != null) {
+            boolean show = showLabels && dynamicLabelsVisible;
+            viewHolder.label.setVisibility(show ? View.VISIBLE : View.GONE);
+            int targetMaxWidth = Measurements.dpToPx(iconSizeDp + 12);
+            if (viewHolder.label.getMaxWidth() != targetMaxWidth) {
+                viewHolder.label.setMaxWidth(targetMaxWidth);
+            }
+        }
+
+        int iconSizePx = Measurements.dpToPx(iconSizeDp);
+        if (viewHolder.icon != null) {
+            viewHolder.icon.setMaxIconSizePx(iconSizePx);
+            ViewGroup.LayoutParams lp = viewHolder.icon.getLayoutParams();
+            if (lp != null && (lp.height != iconSizePx || lp.width != iconSizePx)) {
+                lp.width = iconSizePx;
+                lp.height = iconSizePx;
+                viewHolder.icon.setLayoutParams(lp);
+            }
+        }
+
         if (application != LauncherApplication.FALLBACK_APP) {
             viewHolder.setLabel(application.getLabel());
 
-            // TODO: notification dots
             if (viewHolder.notification != null) {
-                viewHolder.notification.setVisibility(View.GONE);
+                int dotCount = dotManager.getNotificationCount(application.getInfo().packageName);
+                viewHolder.notification.setVisibility(dotCount > 0 ? View.VISIBLE : View.GONE);
             }
 
             viewHolder.icon.setApplication(application);

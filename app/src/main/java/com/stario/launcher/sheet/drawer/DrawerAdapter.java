@@ -34,7 +34,6 @@ import androidx.lifecycle.LifecycleOwner;
 import com.stario.launcher.apps.ProfileApplicationManager;
 import com.stario.launcher.apps.ProfileManager;
 import com.stario.launcher.apps.interfaces.LauncherProfileListener;
-import com.stario.launcher.sheet.drawer.category.Categories;
 import com.stario.launcher.sheet.drawer.list.List;
 
 import java.util.ArrayList;
@@ -43,10 +42,10 @@ import java.util.ArrayList;
  * @noinspection deprecation
  */
 public class DrawerAdapter extends FragmentPagerAdapter {
-    public static final int CATEGORIES_POSITION = 1;
-
-    // category page + 2 empty pages for transitioning
-    private static final int PAGES = 3;
+    private static final int WRAP_PAGES = 2;
+    private static final long ID_DUMMY_START = 1L;
+    private static final long ID_DUMMY_END = 2L;
+    private static final long ID_PROFILE_BASE = 100L;
 
     private final FragmentManager fragmentManager;
     private final ArrayList<Fragment> fragments;
@@ -62,56 +61,13 @@ public class DrawerAdapter extends FragmentPagerAdapter {
         LauncherProfileListener listener = new LauncherProfileListener() {
             @Override
             public void onInserted(UserHandle handle) {
-                int oldCount = getCount() - 1;
-
-                if (fragments.size() > oldCount - 1) {
-                    removeFragment(oldCount - 1);
-
-                    if (fragments.size() > oldCount) {
-                        fragments.set(oldCount, fragments.get(oldCount - 1));
-                    } else {
-                        fragments.add(fragments.get(oldCount - 1));
-                    }
-
-                    fragments.set(oldCount - 1, null);
-                }
-
+                clearAllFragments();
                 notifyDataSetChanged();
             }
 
             @Override
             public void onRemoved(UserHandle handle) {
-                for (int index = 0; index < fragments.size(); index++) {
-                    Fragment fragment = fragments.get(index);
-
-                    if (fragment instanceof List &&
-                            handle.equals(((List) fragment).getUserHandle())) {
-                        removeFragment(index);
-
-                        for (int move = index + 1; move < fragments.size(); move++) {
-                            Fragment fragmentToRemove = fragments.get(move);
-
-                            if (fragmentToRemove != null) {
-                                removeFragment(move);
-                            }
-
-                            fragments.set(move - 1, fragments.get(move));
-                        }
-
-                        int count = getCount();
-                        if (fragments.size() > count) {
-                            Fragment fragmentToRemove = fragments.get(count);
-
-                            if (fragmentToRemove != null) {
-                                removeFragment(count);
-                                fragments.set(getCount(), null);
-                            }
-                        }
-
-                        break;
-                    }
-                }
-
+                clearAllFragments();
                 notifyDataSetChanged();
             }
 
@@ -135,6 +91,10 @@ public class DrawerAdapter extends FragmentPagerAdapter {
         manager.addLauncherProfileListener(listener);
     }
 
+    public boolean hasMultiplePages() {
+        return ProfileManager.getInstance().size() > 1;
+    }
+
     @NonNull
     @Override
     public Fragment getItem(int position) {
@@ -143,23 +103,48 @@ public class DrawerAdapter extends FragmentPagerAdapter {
         }
 
         if (fragments.get(position) == null) {
-            if (position == 0 || position == getCount() - 1) {
-                fragments.set(position, new Fragment());
-            } else if (position == CATEGORIES_POSITION) {
-                fragments.set(position, new Categories());
-            } else {
-                ProfileApplicationManager manager =
-                        ProfileManager.getInstance().getProfile(position - 2);
-
-                if (manager == null) {
+            if (hasMultiplePages()) {
+                if (position == 0 || position == getCount() - 1) {
                     fragments.set(position, new Fragment());
                 } else {
-                    fragments.set(position, new List(manager));
+                    ProfileApplicationManager manager =
+                            ProfileManager.getInstance().getProfile(position - 1);
+
+                    fragments.set(position, manager == null ? new Fragment() : new List(manager));
                 }
+            } else {
+                ProfileApplicationManager manager =
+                        ProfileManager.getInstance().getProfile(0);
+
+                fragments.set(position, manager == null ? new Fragment() : new List(manager));
             }
         }
 
         return fragments.get(position);
+    }
+
+    @Override
+    public long getItemId(int position) {
+        if (hasMultiplePages()) {
+            if (position == 0) {
+                return ID_DUMMY_START;
+            }
+            if (position == getCount() - 1) {
+                return ID_DUMMY_END;
+            }
+            ProfileApplicationManager manager = ProfileManager.getInstance().getProfile(position - 1);
+            return ID_PROFILE_BASE + (manager != null ? Integer.toUnsignedLong(manager.handle.hashCode()) : position);
+        }
+
+        ProfileApplicationManager manager = ProfileManager.getInstance().getProfile(0);
+        return ID_PROFILE_BASE + (manager != null ? Integer.toUnsignedLong(manager.handle.hashCode()) : 0L);
+    }
+
+    private void clearAllFragments() {
+        for (int index = 0; index < fragments.size(); index++) {
+            removeFragment(index);
+        }
+        fragments.clear();
     }
 
     private void removeFragment(int position) {
@@ -224,29 +209,22 @@ public class DrawerAdapter extends FragmentPagerAdapter {
     }
 
     @Override
-    @IntRange(from = PAGES)
+    @IntRange(from = 1)
     public int getCount() {
-        return PAGES + ProfileManager.getInstance().size();
+        int profileCount = ProfileManager.getInstance().size();
+        if (profileCount <= 1) {
+            return Math.max(1, profileCount);
+        }
+        return WRAP_PAGES + profileCount;
     }
 
     public void reset() {
-        collapse();
-
         if (!fragmentManager.isDestroyed()) {
             for (Fragment fragment : fragmentManager.getFragments()) {
                 if (fragment instanceof ScrollToTop) {
                     ((ScrollToTop) fragment).scrollToTop();
                 }
             }
-        }
-    }
-
-    public boolean collapse() {
-        if (!fragmentManager.isDestroyed()) {
-            return fragmentManager.popBackStackImmediate(Categories.FOLDER_STACK_ID,
-                    FragmentManager.POP_BACK_STACK_INCLUSIVE);
-        } else {
-            return false;
         }
     }
 }
