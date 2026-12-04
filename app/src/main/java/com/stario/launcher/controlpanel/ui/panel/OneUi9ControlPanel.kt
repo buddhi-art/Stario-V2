@@ -1,9 +1,11 @@
 package com.stario.launcher.controlpanel.ui.panel
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -97,11 +99,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -115,6 +119,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.font.FontWeight
@@ -136,6 +141,7 @@ import com.stario.launcher.controlpanel.ui.sheets.InlineDetailSheetOverlay
 import com.stario.launcher.controlpanel.ui.theme.LocalOneUi9Palette
 import com.stario.launcher.controlpanel.ui.theme.OneUi9Themes
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -150,6 +156,8 @@ fun OneUi9ControlPanel(
     activeSheet: ControlPanelSheetType = ControlPanelSheetType.None,
     useDarkTheme: Boolean = state.darkMode,
     coversSystemStatusBar: Boolean = false,
+    statusBarInsetPx: Int = 0,
+    mediaProgressFlow: StateFlow<Float>? = null,
     onCloseSheet: () -> Unit = {},
     onDismissPanelImmediate: () -> Unit = actions::onDismiss,
     onDragDismissDelta: (Float) -> Unit = {},
@@ -157,6 +165,8 @@ fun OneUi9ControlPanel(
     onSwitchToNotifications: (() -> Unit)? = null
 ) {
     val palette = remember(useDarkTheme) { OneUi9Themes.forTheme(useDarkTheme) }
+    val density = LocalDensity.current
+    val statusBarInset = with(density) { statusBarInsetPx.toDp() }
     var tilesExpanded by remember { mutableStateOf(false) }
 
     CompositionLocalProvider(LocalOneUi9Palette provides palette) {
@@ -194,8 +204,13 @@ fun OneUi9ControlPanel(
                 modifier = Modifier
                     .fillMaxSize()
                     .then(
-                        if (coversSystemStatusBar) Modifier.padding(top = 10.dp)
-                        else Modifier.statusBarsPadding()
+                        if (coversSystemStatusBar) {
+                            // The overlay window draws behind the (transparent) system status bar;
+                            // its live icons stay on top, so content starts just below them.
+                            Modifier.padding(top = if (statusBarInsetPx > 0) statusBarInset + 6.dp else 26.dp)
+                        } else {
+                            Modifier.statusBarsPadding()
+                        }
                     )
                     .navigationBarsPadding()
                     .clickable(
@@ -291,6 +306,7 @@ fun OneUi9ControlPanel(
 
                     MediaControlPill(
                         media = state.media,
+                        progressFlow = mediaProgressFlow,
                         onPlayPause = actions::onMediaPlayPause,
                         onNext = actions::onMediaNext,
                         onPrevious = actions::onMediaPrevious,
@@ -828,8 +844,16 @@ private fun QuickTileCircle(
     onLongClick: () -> Unit
 ) {
     val palette = LocalOneUi9Palette.current
-    val bg = if (tile.active) palette.activeSurface else palette.tileCircleInactive
-    val fg = if (tile.active) palette.activeGlyph else palette.primaryTextOnGlass
+    val bg by animateColorAsState(
+        targetValue = if (tile.active) palette.activeSurface else palette.tileCircleInactive,
+        animationSpec = tween(durationMillis = 160),
+        label = "quickTileBackground"
+    )
+    val fg by animateColorAsState(
+        targetValue = if (tile.active) palette.activeGlyph else palette.primaryTextOnGlass,
+        animationSpec = tween(durationMillis = 160),
+        label = "quickTileGlyph"
+    )
 
     Box(
         modifier = Modifier
@@ -939,10 +963,11 @@ private fun PillInPillSlider(
     val shape = RoundedCornerShape(50)
 
     var isDragging by remember { mutableStateOf(false) }
-    var localValue by remember { mutableFloatStateOf(value.coerceIn(0f, 1f)) }
-    if (!isDragging) {
-        localValue = value.coerceIn(0f, 1f)
-    }
+    var dragValue by remember { mutableFloatStateOf(value.coerceIn(0f, 1f)) }
+    val localValue = if (isDragging) dragValue else value.coerceIn(0f, 1f)
+    // The pointerInput lambda below is keyed on a bound reference and therefore starts once; it
+    // must read the latest value through rememberUpdatedState or detents/long-press use stale data.
+    val currentValue by rememberUpdatedState(localValue)
 
     fun maybeTriggerDetentHaptic(prev: Float, next: Float) {
         val hitZero = prev > 0.01f && next <= 0.01f
@@ -968,7 +993,7 @@ private fun PillInPillSlider(
                     val downTime = System.currentTimeMillis()
                     val startX = down.position.x
                     val startY = down.position.y
-                    val priorValue = localValue
+                    val priorValue = currentValue
                     var movedBeyondSlop = false
                     var didTapJump = false
                     var longPressTriggered = false
@@ -979,8 +1004,8 @@ private fun PillInPillSlider(
                     if (onLongPress == null) {
                         isDragging = true
                         val initialFrac = fractionAt(startX)
-                        maybeTriggerDetentHaptic(localValue, initialFrac)
-                        localValue = initialFrac
+                        maybeTriggerDetentHaptic(currentValue, initialFrac)
+                        dragValue = initialFrac
                         onValueChange(initialFrac)
                     }
 
@@ -994,7 +1019,7 @@ private fun PillInPillSlider(
                         }
                         if (event == null) {
                             longPressTriggered = true
-                            localValue = priorValue
+                            dragValue = priorValue
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             onLongPress?.invoke()
                             break
@@ -1005,8 +1030,8 @@ private fun PillInPillSlider(
                             if (!movedBeyondSlop && onLongPress != null) {
                                 didTapJump = true
                                 val tapFrac = fractionAt(change.position.x)
-                                maybeTriggerDetentHaptic(localValue, tapFrac)
-                                localValue = tapFrac
+                                maybeTriggerDetentHaptic(currentValue, tapFrac)
+                                dragValue = tapFrac
                                 onValueChange(tapFrac)
                             }
                             break
@@ -1023,14 +1048,14 @@ private fun PillInPillSlider(
                         if (movedBeyondSlop && change.positionChange() != androidx.compose.ui.geometry.Offset.Zero) {
                             change.consume()
                             val next = fractionAt(change.position.x)
-                            maybeTriggerDetentHaptic(localValue, next)
-                            localValue = next
+                            maybeTriggerDetentHaptic(currentValue, next)
+                            dragValue = next
                             onValueChange(next)
                         }
                     }
                     isDragging = false
                     if (!longPressTriggered && (movedBeyondSlop || didTapJump || onLongPress == null)) {
-                        onValueCommit(localValue)
+                        onValueCommit(dragValue)
                     }
                 }
             },
@@ -1070,8 +1095,16 @@ private fun StandaloneCircleToggle(
     onClick: () -> Unit
 ) {
     val palette = LocalOneUi9Palette.current
-    val bg = if (active) palette.activeSurface else palette.cardFill
-    val fg = if (active) palette.activeGlyph else palette.primaryTextOnGlass
+    val bg by animateColorAsState(
+        targetValue = if (active) palette.activeSurface else palette.cardFill,
+        animationSpec = tween(durationMillis = 160),
+        label = "circleToggleBackground"
+    )
+    val fg by animateColorAsState(
+        targetValue = if (active) palette.activeGlyph else palette.primaryTextOnGlass,
+        animationSpec = tween(durationMillis = 160),
+        label = "circleToggleGlyph"
+    )
 
     Box(
         modifier = Modifier
@@ -1094,6 +1127,7 @@ private fun StandaloneCircleToggle(
 @Composable
 private fun MediaControlPill(
     media: MediaUiState,
+    progressFlow: StateFlow<Float>?,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
@@ -1276,11 +1310,23 @@ private fun MediaControlPill(
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut()
             ) {
-                var sliderPos by remember(media.progress) { mutableFloatStateOf(media.progress) }
+                // While the seek bar is open the position ticks at 1 Hz, but only this composable
+                // is invalidated — never the whole panel.
+                val liveProgress = if (progressFlow != null) {
+                    val ticked by progressFlow.collectAsState()
+                    ticked
+                } else {
+                    media.progress
+                }
+                var userSeek by remember { mutableStateOf<Float?>(null) }
+                val sliderPos = userSeek ?: liveProgress.coerceIn(0f, 1f)
                 Slider(
                     value = sliderPos,
-                    onValueChange = { sliderPos = it },
-                    onValueChangeFinished = { onSeek(sliderPos) },
+                    onValueChange = { userSeek = it },
+                    onValueChangeFinished = {
+                        onSeek(sliderPos)
+                        userSeek = null
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 6.dp),

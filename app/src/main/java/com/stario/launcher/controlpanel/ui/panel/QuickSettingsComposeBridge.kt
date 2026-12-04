@@ -4,8 +4,6 @@ import android.app.Dialog
 import android.content.Context
 import android.view.ViewGroup
 import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.collectAsState
@@ -54,8 +52,10 @@ object QuickSettingsComposeBridge {
                     actions = actions,
                     progressProvider = { progressState.floatValue },
                     translateWithProgress = false,
+                    mediaProgressFlow = ControlPanelHost.mediaProgressFlow(context),
                     activeSheet = activeSheet,
                     coversSystemStatusBar = true,
+                    statusBarInsetPx = resolveStatusBarInsetPx(context),
                     onCloseSheet = { ControlPanelHost.closeSheet() },
                     onDismissPanelImmediate = {
                         ControlPanelHost.closeSheet()
@@ -79,17 +79,29 @@ object QuickSettingsComposeBridge {
         return SheetControlPanelHolder(composeView, progressState)
     }
 
+    /**
+     * Height of the system status bar in pixels, resolved from the platform resources so the
+     * panel content starts below the live status bar icons (Pixel OS keeps the bar visible).
+     */
     @JvmStatic
-    fun setDialogSystemStatusBarVisible(dialog: Dialog?, visible: Boolean) {
-        val window = dialog?.window ?: return
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        val controller = WindowInsetsControllerCompat(window, window.decorView)
-        controller.systemBarsBehavior =
-            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        if (visible) {
-            controller.show(WindowInsetsCompat.Type.statusBars())
+    fun resolveStatusBarInsetPx(context: Context): Int {
+        val resources = context.resources
+        val resId = resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (resId > 0) {
+            resources.getDimensionPixelSize(resId)
         } else {
-            controller.hide(WindowInsetsCompat.Type.statusBars())
+            (26 * resources.displayMetrics.density).toInt()
+        }
+    }
+
+    @JvmStatic
+    fun applyStatusBarAppearance(dialog: Dialog?, darkPanel: Boolean) {
+        val window = dialog?.window ?: return
+        try {
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            controller.isAppearanceLightStatusBars = !darkPanel
+            controller.isAppearanceLightNavigationBars = !darkPanel
+        } catch (_: Throwable) {
         }
     }
 

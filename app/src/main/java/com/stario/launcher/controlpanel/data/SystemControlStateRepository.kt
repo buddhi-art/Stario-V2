@@ -59,6 +59,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.concurrent.Executors
 
 data class VolumeStreamsState(
     val music: Int = 0,
@@ -82,6 +83,37 @@ class SystemControlStateRepository private constructor(private val appContext: C
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    /**
+     * All system reads (Settings, AudioManager, Connectivity, Telephony, battery...) happen on this
+     * single background thread. The main thread only ever applies the finished snapshot, so
+     * ContentObserver / broadcast storms can never stall a panel gesture or a launcher frame.
+     */
+    private val readExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "stario-panel-state").apply {
+            priority = Thread.NORM_PRIORITY
+            isDaemon = true
+        }
+    }
+
+    private val refreshLock = Any()
+    private var refreshInFlight = false
+    private var refreshQueued = false
+    private var lastRefreshStartedAtMs = 0L
+
+    /**
+     * When the panel itself writes a setting (brightness, volume, rotation...) the resulting
+     * ContentObserver callback must not trigger a full refresh, otherwise scrubbing a slider
+     * fights with the panel state it is driving.
+     */
+    @Volatile
+    private var suppressOwnWatcherUntilMs = 0L
+
+    @Volatile
+    private var cachedBatteryPercent: Int = 100
+
+    @Volatile
+    private var cachedBatteryCharging: Boolean = false
 
     private val dataStore = ControlPanelDataStore.getInstance(appContext)
     private val mediaRepo = ControlPanelMediaRepository.getInstance(appContext)
@@ -109,9 +141,39 @@ class SystemControlStateRepository private constructor(private val appContext: C
     private val _torchMaxStrengthLevel = MutableStateFlow(1)
     val torchMaxStrengthLevel: StateFlow<Int> = _torchMaxStrengthLevel.asStateFlow()
 
+    @Volatile
     private var config = ControlPanelConfig()
     private var observerRefCount = 0
     private var observersRegistered = false
+
+    /** Exact Settings keys rendered by the Control Panel; nothing else needs to wake us up. */
+    private val observedSettingsUris: List<Uri> by lazy {
+        val system = listOf(
+            Settings.System.SCREEN_BRIGHTNESS,
+            Settings.System.SCREEN_BRIGHTNESS_MODE,
+            Settings.System.ACCELEROMETER_ROTATION,
+            "screen_brightness_float"
+        ).map { Settings.System.getUriFor(it) }
+
+        val secure = listOf(
+            Settings.Secure.ACCESSIBILITY_DISPLAY_INVERSION_ENABLED,
+            "reduce_bright_colors_activated",
+            "reduce_bright_colors_level",
+            "lock_screen_allow_private_notifications"
+        ).map { Settings.Secure.getUriFor(it) }
+
+        val global = listOf(
+            Settings.Global.AIRPLANE_MODE_ON,
+            Settings.Global.BLUETOOTH_ON,
+            Settings.Global.WIFI_ON,
+            "mobile_data",
+            "mobile_data1",
+            "adb_wifi_enabled",
+            "auto_sync"
+        ).map { Settings.Global.getUriFor(it) }
+
+        system + secure + global
+    }
 
     @Volatile
     private var torchCameraId: String? = null
@@ -130,6 +192,7 @@ class SystemControlStateRepository private constructor(private val appContext: C
     @Volatile
     private var activeWifiSsid: String? = null
 
+    @Volatile
     private var caffeineWakeLock: PowerManager.WakeLock? = null
     private var syncObserverHandle: Any? = null
 
@@ -151,6 +214,7 @@ class SystemControlStateRepository private constructor(private val appContext: C
     private val systemReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
+                Intent.ACTION_BATTERY_CHANGED -> updateBatteryCache(intent)
                 BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED -> refreshBluetoothConnectedName()
                 "android.net.wifi.WIFI_AP_STATE_CHANGED" -> {
                     val apState = intent.getIntExtra("wifi_state", -1)
@@ -164,6 +228,12 @@ class SystemControlStateRepository private constructor(private val appContext: C
 
     private val settingsObserver = object : ContentObserver(mainHandler) {
         override fun onChange(selfChange: Boolean, uri: Uri?) {
+            if (SystemClock.elapsedRealtime() < suppressOwnWatcherUntilMs) {
+                // This change was produced by our own control writes. Reconcile shortly after
+                // the write burst instead of reacting to every single notify.
+                requestRefresh(minDelayMs = OWN_WRITE_SETTLE_MS)
+                return
+            }
             refreshAllStates()
         }
     }
@@ -228,6 +298,12 @@ class SystemControlStateRepository private constructor(private val appContext: C
     }
 
     init {
+        try {
+            updateBatteryCache(
+                appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            )
+        } catch (_: Throwable) {
+        }
         resolveTorchCameraAsync()
 
         scope.launch {
@@ -250,7 +326,9 @@ class SystemControlStateRepository private constructor(private val appContext: C
         if (observerRefCount == 1) {
             registerObservers()
         }
-        refreshBluetoothConnectedName()
+        // Bluetooth profile proxies and the first full read both resolve asynchronously, so opening
+        // the panel never waits on a binder round trip.
+        mainHandler.post { refreshBluetoothConnectedName() }
         refreshAllStates()
     }
 
@@ -263,6 +341,90 @@ class SystemControlStateRepository private constructor(private val appContext: C
     }
 
     fun refreshAllStates() {
+        requestRefresh(minDelayMs = 0L)
+    }
+
+    /**
+     * Coalesces refresh requests. Bursts of ContentObserver / broadcast callbacks collapse into at
+     * most one background snapshot per [MIN_REFRESH_INTERVAL_MS], and only one snapshot is ever
+     * read at a time.
+     */
+    private fun requestRefresh(minDelayMs: Long) {
+        val now = SystemClock.elapsedRealtime()
+        val delayMs = if (minDelayMs > 0L) {
+            minDelayMs
+        } else {
+            (MIN_REFRESH_INTERVAL_MS - (now - lastRefreshStartedAtMs)).coerceAtLeast(0L)
+        }
+
+        synchronized(refreshLock) {
+            if (refreshQueued) {
+                return
+            }
+            refreshQueued = true
+        }
+
+        if (delayMs <= 0L) {
+            mainHandler.post(refreshRunnable)
+        } else {
+            mainHandler.postDelayed(refreshRunnable, delayMs)
+        }
+    }
+
+    private val refreshRunnable = Runnable {
+        synchronized(refreshLock) {
+            refreshQueued = false
+        }
+        startRefresh()
+    }
+
+    private fun startRefresh() {
+        synchronized(refreshLock) {
+            if (refreshInFlight) {
+                refreshQueued = true
+                return
+            }
+            refreshInFlight = true
+            lastRefreshStartedAtMs = SystemClock.elapsedRealtime()
+        }
+
+        readExecutor.execute {
+            val snapshot = try {
+                readStateSnapshot()
+            } catch (_: Throwable) {
+                null
+            }
+
+            mainHandler.post {
+                if (snapshot != null) {
+                    // Media lives on its own reactive path; never let a slow settings read overwrite it.
+                    _uiState.value = snapshot.copy(media = _uiState.value.media)
+                }
+
+                synchronized(refreshLock) {
+                    refreshInFlight = false
+                }
+
+                val runAgain = synchronized(refreshLock) {
+                    if (refreshQueued) {
+                        refreshQueued = false
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (runAgain) {
+                    startRefresh()
+                }
+            }
+        }
+    }
+
+    /**
+     * Runs on [readExecutor]. Collects every system value into a single immutable snapshot.
+     */
+    private fun readStateSnapshot(): ControlPanelUiState {
+        val base = _uiState.value
         val cr = appContext.contentResolver
         val airplaneMode = Settings.Global.getInt(cr, Settings.Global.AIRPLANE_MODE_ON, 0) != 0
 
@@ -350,28 +512,26 @@ class SystemControlStateRepository private constructor(private val appContext: C
             )
         }
 
-        _uiState.update { current ->
-            current.copy(
-                carrierLabel = carrier,
-                isAlarmSet = alarmSet,
-                isAirplaneMode = airplaneMode,
-                isWifiConnected = wifiConnected,
-                wifiEnabled = wifiEnabled,
-                wifiSsid = ssid,
-                bluetoothEnabled = btEnabled,
-                bluetoothDeviceName = btSubtitle,
-                batteryPercent = batteryInfo.first,
-                isCharging = batteryInfo.second,
-                signalBars = if (airplaneMode) 0 else 4,
-                tiles = tileStates,
-                brightness = brightnessFrac,
-                autoBrightness = autoBrightness,
-                darkMode = darkMode,
-                mediaVolume = mediaVolFrac,
-                soundMode = soundMode,
-                privacyDisplayEnabled = privacyDisplayActive
-            )
-        }
+        return base.copy(
+            carrierLabel = carrier,
+            isAlarmSet = alarmSet,
+            isAirplaneMode = airplaneMode,
+            isWifiConnected = wifiConnected,
+            wifiEnabled = wifiEnabled,
+            wifiSsid = ssid,
+            bluetoothEnabled = btEnabled,
+            bluetoothDeviceName = btSubtitle,
+            batteryPercent = batteryInfo.first,
+            isCharging = batteryInfo.second,
+            signalBars = if (airplaneMode) 0 else 4,
+            tiles = tileStates,
+            brightness = brightnessFrac,
+            autoBrightness = autoBrightness,
+            darkMode = darkMode,
+            mediaVolume = mediaVolFrac,
+            soundMode = soundMode,
+            privacyDisplayEnabled = privacyDisplayActive
+        )
     }
 
     // ── Toggle & Control Actions ───────────────────────────────────────────────
@@ -531,6 +691,7 @@ class SystemControlStateRepository private constructor(private val appContext: C
     }
 
     private fun writeBrightness(value: Int, floatValue: Float) {
+        markOwnSettingsWrite()
         val cr = appContext.contentResolver
         if (Settings.System.canWrite(appContext)) {
             Settings.System.putInt(
@@ -588,6 +749,7 @@ class SystemControlStateRepository private constructor(private val appContext: C
     }
 
     private fun writeStreamVolume(streamType: Int, index: Int) {
+        markOwnSettingsWrite()
         val am = audioManager ?: return
         try {
             val max = am.getStreamMaxVolume(streamType)
@@ -1105,16 +1267,20 @@ class SystemControlStateRepository private constructor(private val appContext: C
         }
     }
 
-    private fun readBatteryStatus(): Pair<Int, Boolean> {
-        val intent = appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        if (intent == null) return 100 to false
+    private fun updateBatteryCache(intent: Intent?) {
+        if (intent == null) return
         val raw = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
         val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
-        val pct = if (raw >= 0) ((raw * 100f) / scale).toInt().coerceIn(0, 100) else 100
+        if (raw >= 0) {
+            cachedBatteryPercent = ((raw * 100f) / scale).toInt().coerceIn(0, 100)
+        }
         val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
-        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+        cachedBatteryCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
             status == BatteryManager.BATTERY_STATUS_FULL
-        return pct to charging
+    }
+
+    private fun readBatteryStatus(): Pair<Int, Boolean> {
+        return cachedBatteryPercent to cachedBatteryCharging
     }
 
     private fun readVolumeStreams(): VolumeStreamsState {
@@ -1156,9 +1322,15 @@ class SystemControlStateRepository private constructor(private val appContext: C
         appContext.registerComponentCallbacks(componentCallbacks)
 
         val cr = appContext.contentResolver
-        cr.registerContentObserver(Settings.System.CONTENT_URI, true, settingsObserver)
-        cr.registerContentObserver(Settings.Secure.CONTENT_URI, true, settingsObserver)
-        cr.registerContentObserver(Settings.Global.CONTENT_URI, true, settingsObserver)
+        // Only the handful of keys the panel actually renders. Registering on the whole
+        // System/Secure/Global namespaces fired on every settings write made by any app on the
+        // device (including our own brightness/volume writes) and forced a full state read each time.
+        for (uri in observedSettingsUris) {
+            try {
+                cr.registerContentObserver(uri, false, settingsObserver)
+            } catch (_: Throwable) {
+            }
+        }
 
         if (torchCameraId != null) {
             try {
@@ -1199,9 +1371,11 @@ class SystemControlStateRepository private constructor(private val appContext: C
             appContext.unregisterComponentCallbacks(componentCallbacks)
         } catch (_: Throwable) {
         }
-        try {
-            appContext.contentResolver.unregisterContentObserver(settingsObserver)
-        } catch (_: Throwable) {
+        for (uri in observedSettingsUris) {
+            try {
+                appContext.contentResolver.unregisterContentObserver(settingsObserver)
+            } catch (_: Throwable) {
+            }
         }
         try {
             cameraManager?.unregisterTorchCallback(torchCallback)
@@ -1221,7 +1395,11 @@ class SystemControlStateRepository private constructor(private val appContext: C
     }
 
     private fun delayedRefresh() {
-        mainHandler.postDelayed({ refreshAllStates() }, 280L)
+        requestRefresh(minDelayMs = 280L)
+    }
+
+    private fun markOwnSettingsWrite() {
+        suppressOwnWatcherUntilMs = SystemClock.elapsedRealtime() + OWN_WRITE_SETTLE_MS
     }
 
     private fun vibrateTap() {
@@ -1241,6 +1419,12 @@ class SystemControlStateRepository private constructor(private val appContext: C
     }
 
     companion object {
+        /** Hard ceiling on how often a coalesced panel snapshot may be read. */
+        private const val MIN_REFRESH_INTERVAL_MS = 120L
+
+        /** How long the ContentObserver ignores echoes of our own settings writes. */
+        private const val OWN_WRITE_SETTLE_MS = 260L
+
         private val WIFI_CONNECTED_SSID_REGEX = Regex("""Wifi is connected to "([^"]+)"""")
         private val WIFI_INFO_SSID_REGEX = Regex("""SSID:\s*"([^"]+)"""")
 

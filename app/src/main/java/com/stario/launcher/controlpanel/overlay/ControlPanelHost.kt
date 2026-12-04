@@ -65,6 +65,9 @@ object ControlPanelHost {
     fun uiStateFlow(context: Context): StateFlow<ControlPanelUiState> =
         SystemControlStateRepository.getInstance(context).uiState
 
+    fun mediaProgressFlow(context: Context): StateFlow<Float> =
+        ControlPanelMediaRepository.getInstance(context).playbackProgress
+
     fun registerAccessibilityService(service: AccessibilityService?) {
         accessibilityRef = if (service != null) WeakReference(service) else null
         delegate?.onAccessibilityStateChanged()

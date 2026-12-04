@@ -53,6 +53,13 @@ class ControlPanelMediaRepository private constructor(private val appContext: Co
     private val _mediaState = MutableStateFlow(MediaUiState())
     val mediaState: StateFlow<MediaUiState> = _mediaState.asStateFlow()
 
+    /**
+     * Playback position ticks on their own flow. Keeping them out of [MediaUiState] means a
+     * playing song does not invalidate the whole Control Panel every second.
+     */
+    private val _playbackProgress = MutableStateFlow(0f)
+    val playbackProgress: StateFlow<Float> = _playbackProgress.asStateFlow()
+
     private val controllerCallbacks = HashMap<MediaController, MediaController.Callback>()
     private var activeController: MediaController? = null
     private var sessionsRegistered = false
@@ -335,6 +342,7 @@ class ControlPanelMediaRepository private constructor(private val appContext: Co
             accentColorArgb = lastAccentColor
         )
 
+        _playbackProgress.value = progress
         if (isPlaying) {
             startTicker(controller)
         } else {
@@ -355,6 +363,7 @@ class ControlPanelMediaRepository private constructor(private val appContext: Co
 
     private fun startTicker(controller: MediaController) {
         if (tickerJob?.isActive == true) return
+        _playbackProgress.value = _mediaState.value.progress
         tickerJob = scope.launch {
             while (isActive) {
                 delay(1000L)
@@ -365,10 +374,7 @@ class ControlPanelMediaRepository private constructor(private val appContext: Co
                 val duration = active.metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
                 val pos = computePositionMs(pb, duration)
                 val prog = if (duration > 0L) (pos.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
-                _mediaState.value = _mediaState.value.copy(
-                    positionMs = pos,
-                    progress = prog
-                )
+                _playbackProgress.value = prog
             }
         }
     }
@@ -433,6 +439,7 @@ class ControlPanelMediaRepository private constructor(private val appContext: Co
         lastArtBitmap = null
         lastAccentColor = null
         _mediaState.value = MediaUiState()
+        _playbackProgress.value = 0f
     }
 
     companion object {

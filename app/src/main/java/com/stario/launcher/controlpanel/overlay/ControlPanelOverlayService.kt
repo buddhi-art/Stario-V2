@@ -6,13 +6,18 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
 import android.view.KeyEvent
@@ -22,13 +27,17 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.FrameLayout
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
 import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.dynamicanimation.animation.SpringForce
 import com.stario.launcher.R
@@ -52,10 +61,13 @@ import kotlin.math.roundToInt
  * Foreground WindowManager host service for the One UI 9 Control Panel overlay.
  *
  * Hosts:
- * 1. Top-edge Dual Shade swipe trigger strips (`TYPE_ACCESSIBILITY_OVERLAY` when Accessibility
- *    is active, otherwise `TYPE_APPLICATION_OVERLAY`): Control Panel side tracks finger 1:1
- *    while Notification side (in [PanelPullDownStyle.SEPARATE]) expands the Notification Shade.
- * 2. A full-screen 100% opaque GPU-translated Compose overlay window with zero blur and zero alpha.
+ * 1. Dual Shade swipe trigger strips, anchored directly below the system status bar (the status
+ *    bar window owns the very top edge on AOSP/Pixel OS): the Control Panel side tracks the
+ *    finger 1:1, while the Notification side (in [PanelPullDownStyle.SEPARATE]) expands the
+ *    system Notification Shade.
+ * 2. A 100% opaque, GPU-translated Compose panel. The composition is built once while the main
+ *    thread is idle and kept alive; showing the panel only attaches a window and animates it, so
+ *    no composition or system reads ever happen inside the pull gesture.
  */
 class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
 
@@ -66,10 +78,17 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
 
         private const val CHANNEL_ID = "stario_control_panel_host"
         private const val NOTIFICATION_ID = 9042
-        private const val OPEN_DRAG_DISTANCE_DP = 320f
+        /** How long the inert warm-up window stays attached while Compose builds its first frame. */
+        private const val WARM_SETTLE_DELAY_MS = 350L
+
+        /** Cached animator-scale reads (accessibility "remove animations"). */
+        private const val ANIMATOR_SCALE_CACHE_MS = 1500L
+
+        private const val MIN_TRIGGER_HEIGHT_DP = 24
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private lateinit var activeWindowManager: WindowManager
     private lateinit var dataStore: ControlPanelDataStore
@@ -86,15 +105,38 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
 
     private var panelContainer: PanelOverlayRoot? = null
     private var panelWindowManager: WindowManager? = null
-    private var panelAttached = false
+    private var panelParams: WindowManager.LayoutParams? = null
+    private var panelWarm = false
+    private var panelWindowAttached = false
+    private var panelVisible = false
+
+    /** Bumped on every show/hide so delayed callbacks can tell they belong to an older panel. */
+    private var panelGeneration = 0
+    private var warmUpScheduled = false
+
+    @Volatile
+    private var overlayPermissionGranted = false
+
+    @Volatile
+    private var serviceDestroyed = false
 
     private val revealProgress = mutableFloatStateOf(0f)
-    private val coversStatusBarState = mutableStateOf(false)
+    private val topInsetPx = mutableIntStateOf(0)
     private var settleAnimator: SpringAnimation? = null
     private var currentConfig = ControlPanelConfig()
 
+    private val systemDialogReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF,
+                Intent.ACTION_CLOSE_SYSTEM_DIALOGS -> if (panelVisible) dismissPanelImmediate()
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
+        refreshOverlayPermission()
         activeWindowManager = resolveWindowManager()
         dataStore = ControlPanelDataStore.getInstance(applicationContext)
         stateRepo = SystemControlStateRepository.getInstance(applicationContext)
@@ -102,15 +144,23 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
 
         ControlPanelHost.attachDelegate(this)
         ControlPanelHost.syncThemeFromContext(this)
+        registerSystemDialogReceiver()
         startAsForeground()
+
+        // Compose the panel once, off the gesture path, so the first pull-down is already warm.
+        scheduleWarmUp()
 
         serviceScope.launch {
             dataStore.configFlow.collectLatest { cfg ->
                 currentConfig = cfg
+                topInsetPx.intValue = resolveStatusBarHeightPx()
                 if (cfg.overlayEnabled) {
                     ensureTriggerAttached()
                     updateTriggerGeometry(cfg)
+                    scheduleWarmUp()
                 } else {
+                    dismissPanelImmediate()
+                    detachPanelWindow()
                     detachTrigger()
                 }
             }
@@ -118,13 +168,25 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        refreshOverlayPermission()
         activeWindowManager = resolveWindowManager()
+        if (!canAttachOverlay()) {
+            detachPanelWindow()
+            detachTrigger()
+            // Nothing can be drawn without a permission source; don't keep a foreground service
+            // alive in a permanently unusable state.
+            if (ControlPanelHost.getAccessibilityService() == null) {
+                stopSelf()
+            }
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             ACTION_OPEN_PANEL -> openPanelAnimated()
             ACTION_DISMISS_PANEL -> dismissPanelAnimated()
             else -> {
                 if (currentConfig.overlayEnabled) {
                     ensureTriggerAttached()
+                    scheduleWarmUp()
                 }
             }
         }
@@ -133,13 +195,18 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        refreshOverlayPermission()
         ControlPanelHost.syncThemeFromContext(this)
+        topInsetPx.intValue = resolveStatusBarHeightPx()
         updateTriggerGeometry(currentConfig)
     }
 
     override fun onDestroy() {
+        serviceDestroyed = true
+        mainHandler.removeCallbacksAndMessages(null)
         cancelAnimations()
-        detachPanel()
+        unregisterSystemDialogReceiver()
+        detachPanelWindow()
         detachTrigger()
         lifecycleOwner.onDestroy()
         ControlPanelHost.attachDelegate(null)
@@ -152,28 +219,27 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
     // ── HostDelegate ───────────────────────────────────────────────────────────
 
     override fun openPanelAnimated() {
+        refreshOverlayPermission()
         if (!canAttachOverlay()) return
         cancelAnimations()
-        if (!panelAttached) {
-            attachPanel(initialProgress = 0f)
-        }
+        showPanelWindow()
+        if (!panelVisible) return
         animateProgressTo(target = 1f, initialVelocityPerSec = 0f)
     }
 
     override fun dismissPanelAnimated() {
-        if (!panelAttached) return
+        if (!panelVisible) return
         cancelAnimations()
         animateProgressTo(target = 0f, initialVelocityPerSec = 0f) {
-            detachPanel()
+            hidePanelWindow()
         }
     }
 
     override fun beginInteractiveDrag() {
+        refreshOverlayPermission()
         if (!canAttachOverlay()) return
         cancelAnimations()
-        if (!panelAttached) {
-            attachPanel(initialProgress = 0f)
-        }
+        showPanelWindow()
     }
 
     override fun updateInteractiveDrag(progress: Float) {
@@ -181,10 +247,10 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
     }
 
     override fun endInteractiveDrag(velocityYPx: Float) {
-        if (!panelAttached) return
+        if (!panelVisible) return
         val density = resources.displayMetrics.density
         val flingThresholdPxPerSec = 650f * density
-        val openDistancePx = OPEN_DRAG_DISTANCE_DP * density
+        val openDistancePx = openDistancePx()
         val shouldOpen = velocityYPx > flingThresholdPxPerSec ||
             (velocityYPx >= -flingThresholdPxPerSec && revealProgress.floatValue >= 0.30f)
 
@@ -193,18 +259,45 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
             animateProgressTo(target = 1f, initialVelocityPerSec = velocityProgressPerSec)
         } else {
             animateProgressTo(target = 0f, initialVelocityPerSec = velocityProgressPerSec) {
-                detachPanel()
+                hidePanelWindow()
             }
         }
     }
 
     override fun onAccessibilityStateChanged() {
         serviceScope.launch {
+            refreshOverlayPermission()
             activeWindowManager = resolveWindowManager()
-            coversStatusBarState.value = ControlPanelHost.getAccessibilityService() != null
             detachTrigger()
             if (currentConfig.overlayEnabled && canAttachOverlay()) {
                 ensureTriggerAttached()
+            }
+
+            if (!canAttachOverlay() && ControlPanelHost.getAccessibilityService() == null) {
+                detachPanelWindow()
+                detachTrigger()
+                stopSelf()
+                return@launch
+            }
+
+            if (!panelWindowAttached) {
+                scheduleWarmUp()
+                return@launch
+            }
+
+            // A window's type cannot be updated in place, so only rebuild it if the resolved type
+            // actually changed (e.g. the overlay permission was granted). Accessibility merely
+            // connecting/disconnecting must not disturb an open panel or its inline sheet.
+            if (panelParams?.type == resolveWindowType()) {
+                return@launch
+            }
+
+            val wasVisible = panelVisible
+            detachPanelWindow()
+            scheduleWarmUp()
+            if (wasVisible) {
+                showPanelWindow()
+                animateProgressTo(1f, 0f)
             }
         }
     }
@@ -212,27 +305,49 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
     // ── Overlay Window Management ──────────────────────────────────────────────
 
     private fun resolveWindowType(): Int {
-        return if (ControlPanelHost.getAccessibilityService() != null) {
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+        // A normal application overlay takes input focus (so BACK works) and behaves
+        // consistently across AOSP / Pixel OS builds. The accessibility overlay is only used as a
+        // fallback when the "display over other apps" permission is not granted.
+        // Uses the cached permission so the gate (canAttachOverlay) and the window type can never
+        // disagree and strand the panel in a "opens nothing" state.
+        return if (overlayPermissionGranted) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         } else {
-            @Suppress("DEPRECATION")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            } else {
-                WindowManager.LayoutParams.TYPE_SYSTEM_ERROR
-            }
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
         }
     }
 
     private fun resolveWindowManager(): WindowManager {
+        // Application overlays are added through the service's own window manager; only the
+        // accessibility overlay type needs the accessibility service's window manager instance.
         val a11y = ControlPanelHost.getAccessibilityService()
-        return (a11y?.getSystemService(Context.WINDOW_SERVICE)
-            ?: getSystemService(Context.WINDOW_SERVICE)) as WindowManager
+        val useA11yWindowManager =
+            a11y != null && resolveWindowType() == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+        return if (useA11yWindowManager) {
+            a11y.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        } else {
+            getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        }
+    }
+
+    private fun refreshOverlayPermission() {
+        overlayPermissionGranted = try {
+            Settings.canDrawOverlays(this)
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     private fun canAttachOverlay(): Boolean {
-        return ControlPanelHost.getAccessibilityService() != null || Settings.canDrawOverlays(this)
+        return ControlPanelHost.getAccessibilityService() != null || overlayPermissionGranted
     }
+
+    /**
+     * Distance the finger must travel for a full reveal. Using the display height keeps the panel
+     * locked 1:1 to the finger, exactly like the stock shade, instead of out-running it.
+     */
+    private fun openDistancePx(): Float =
+        resources.displayMetrics.heightPixels.coerceAtLeast(1).toFloat()
 
     @SuppressLint("ClickableViewAccessibility")
     private fun ensureTriggerAttached() {
@@ -336,7 +451,7 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
             .coerceIn((72 * metrics.density).roundToInt(), metrics.widthPixels)
         val stripHeight = maxOf(
             (config.triggerHeightDp * metrics.density).roundToInt(),
-            resolveStatusBarHeightPx()
+            (MIN_TRIGGER_HEIGHT_DP * metrics.density).roundToInt()
         )
         val oppositeGravity = if (config.triggerSide == TriggerSide.LEFT) Gravity.END else Gravity.START
 
@@ -350,6 +465,10 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or oppositeGravity
+            // The status bar window always sits above app-level overlays and owns the very top
+            // edge of the display. Anchoring the strip directly below it is the only placement
+            // that reliably receives the swipe on AOSP / Pixel OS.
+            y = resolveStatusBarHeightPx()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -378,7 +497,7 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
             .coerceIn((72 * metrics.density).roundToInt(), metrics.widthPixels)
         val stripHeight = maxOf(
             (config.triggerHeightDp * metrics.density).roundToInt(),
-            resolveStatusBarHeightPx()
+            (MIN_TRIGGER_HEIGHT_DP * metrics.density).roundToInt()
         )
         val gravityHorizontal = when (effectiveSide) {
             TriggerSide.LEFT -> Gravity.START
@@ -396,6 +515,7 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or gravityHorizontal
+            y = resolveStatusBarHeightPx()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -403,78 +523,230 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
         }
     }
 
-    private fun attachPanel(initialProgress: Float) {
-        if (panelAttached || !canAttachOverlay()) return
+    private fun buildPanelWindowParams(visible: Boolean): WindowManager.LayoutParams {
+        var flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+        if (!visible) {
+            // Hidden windows must be completely inert: no touches, no focus, no pixels.
+            flags = flags or
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
 
-        val wm = resolveWindowManager()
-        activeWindowManager = wm
-        val hasA11yOverlay = ControlPanelHost.getAccessibilityService() != null
-        coversStatusBarState.value = hasA11yOverlay
-        revealProgress.floatValue = initialProgress
-
-        val root = panelContainer ?: createPanelRoot().also { panelContainer = it }
-        @Suppress("DEPRECATION")
-        val extraFullScreenFlag = if (hasA11yOverlay) WindowManager.LayoutParams.FLAG_FULLSCREEN else 0
-        val params = WindowManager.LayoutParams(
+        return WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             resolveWindowType(),
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
-                extraFullScreenFlag,
+            flags,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
+            x = 0
+            y = 0
+            alpha = if (visible) 1f else 0f
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED or
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
-        }
-
-        try {
-            stateRepo.acquireObserver()
-            lifecycleOwner.onShow()
-            wm.addView(root, params)
-            panelWindowManager = wm
-            panelAttached = true
-            ControlPanelHost.setOverlayVisible(true)
-        } catch (_: Throwable) {
-            stateRepo.releaseObserver()
-            panelAttached = false
-            panelWindowManager = null
-            ControlPanelHost.setOverlayVisible(false)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                // Edge-to-edge: system bar insets must never resize the overlay window.
+                setFitInsetsTypes(0)
+                setFitInsetsSides(0)
+                setFitInsetsIgnoringVisibility(true)
+            }
         }
     }
 
-    private fun detachPanel() {
+    /**
+     * Warms the panel on the main thread's next idle slot. Doing it while the message queue is
+     * empty means the one-time composition cost cannot land inside a frame the user is watching
+     * (launcher animation, scroll, app transition). The touch-down path remains as a fallback.
+     */
+    private fun scheduleWarmUp() {
+        if (warmUpScheduled || panelWarm) return
+        warmUpScheduled = true
+        Looper.myQueue().addIdleHandler {
+            warmUpScheduled = false
+            if (!serviceDestroyed && !panelWarm && !panelVisible) {
+                ensurePanelWarm()
+            }
+            false
+        }
+    }
+
+    /**
+     * Composes the panel once. Compose only builds its tree while the view is attached, so this
+     * briefly attaches an inert (alpha 0, non-touchable) window and removes it again once the
+     * first frame has been composed. The composition survives detachment, which is what makes the
+     * next pull-down cheap: window add + measure + layout only, never a 1,450-line re-inflation.
+     */
+    private fun ensurePanelWarm() {
+        if (serviceDestroyed || panelWarm || !canAttachOverlay()) return
+
+        topInsetPx.intValue = resolveStatusBarHeightPx()
+        val root = panelContainer ?: createPanelRoot().also { panelContainer = it }
+        if (!attachPanelWindow(root)) return
+
+        panelWarm = true
+        mainHandler.postDelayed({ releasePanelWindowIfIdle() }, WARM_SETTLE_DELAY_MS)
+    }
+
+    /**
+     * Attaches the overlay window in its inert state (used by the warm-up pass and by the
+     * touch-down preparation of a pull gesture).
+     */
+    private fun attachPanelWindow(root: PanelOverlayRoot): Boolean {
+        if (panelWindowAttached) return true
+        val wm = resolveWindowManager()
+        activeWindowManager = wm
+        val params = buildPanelWindowParams(visible = false)
+        return try {
+            wm.addView(root, params)
+            panelWindowManager = wm
+            panelParams = params
+            panelWindowAttached = true
+            true
+        } catch (_: Throwable) {
+            panelWindowManager = null
+            panelParams = null
+            panelWindowAttached = false
+            false
+        }
+    }
+
+    /** Touch-down preparation: composition and window are ready before the finger travels. */
+    private fun preparePanelForGesture() {
+        refreshOverlayPermission()
+        if (!canAttachOverlay()) return
+        ensurePanelWarm()
         val root = panelContainer ?: return
+        attachPanelWindow(root)
+    }
+
+    private fun releasePanelWindowIfIdle() {
+        if (panelVisible) return
+        removePanelWindow()
+    }
+
+    private fun removePanelWindow() {
+        if (!panelWindowAttached) return
+        val root = panelContainer
         val wm = panelWindowManager ?: activeWindowManager
-        if (panelAttached) {
+        if (root != null) {
             try {
                 wm.removeViewImmediate(root)
             } catch (_: Throwable) {
             }
-            panelAttached = false
-            panelWindowManager = null
-            stateRepo.releaseObserver()
         }
-        lifecycleOwner.onHide()
+        panelWindowAttached = false
+        panelWindowManager = null
+        panelParams = null
+    }
+
+    private fun showPanelWindow() {
+        if (!canAttachOverlay()) return
+        ensurePanelWarm()
+        val root = panelContainer ?: return
+        if (!attachPanelWindow(root)) return
+        if (panelVisible) return
+
+        panelVisible = true
+        panelGeneration++
+        applyPanelWindowState()
+        root.isFocusable = true
+        root.isFocusableInTouchMode = true
+        root.requestFocus()
+        // Focusability was changed through a relayout, so re-request on the next frame once the
+        // window manager has re-evaluated input focus.
+        root.post { if (panelVisible) root.requestFocus() }
+        stateRepo.acquireObserver()
+        applyStatusBarAppearance(stateRepo.uiState.value.darkMode)
+        ControlPanelHost.setOverlayVisible(true)
+    }
+
+    private fun hidePanelWindow() {
+        if (!panelVisible) return
+        panelVisible = false
+        panelGeneration++
+        revealProgress.floatValue = 0f
+        releasePanelWindowIfIdle()
+        stateRepo.releaseObserver()
         ControlPanelHost.closeSheet()
         ControlPanelHost.setOverlayVisible(false)
+    }
+
+    private fun dismissPanelImmediate() {
+        cancelAnimations()
+        hidePanelWindow()
+    }
+
+    /**
+     * Keeps the live status bar icons legible against the panel's opaque palette. Without this the
+     * bar keeps whatever appearance the app behind it asked for, which reads as broken contrast on
+     * Pixel OS when the panel theme and that app disagree.
+     */
+    private fun applyStatusBarAppearance(darkPanel: Boolean) {
+        val root = panelContainer ?: return
+        if (!panelWindowAttached) return
+        try {
+            @Suppress("DEPRECATION")
+            val controller = ViewCompat.getWindowInsetsController(root) ?: return
+            controller.isAppearanceLightStatusBars = !darkPanel
+            controller.isAppearanceLightNavigationBars = !darkPanel
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun applyPanelWindowState() {
+        val root = panelContainer ?: return
+        val wm = panelWindowManager ?: return
+        val params = buildPanelWindowParams(panelVisible)
+        panelParams = params
+        try {
+            wm.updateViewLayout(root, params)
+        } catch (_: Throwable) {
+        }
+    }
+
+    /**
+     * Removes the overlay window but keeps the composition alive. Used when the window type has to
+     * change (accessibility overlay <-> application overlay) and when the feature is turned off.
+     */
+    private fun detachPanelWindow() {
+        cancelAnimations()
+        if (panelVisible) {
+            panelVisible = false
+            stateRepo.releaseObserver()
+            ControlPanelHost.setOverlayVisible(false)
+        }
+        revealProgress.floatValue = 0f
+        removePanelWindow()
+        ControlPanelHost.closeSheet()
     }
 
     private fun createPanelRoot(): PanelOverlayRoot {
         val root = PanelOverlayRoot(this)
         lifecycleOwner.attachToView(root)
+        lifecycleOwner.onShow()
 
         val composeView = ComposeView(this).apply {
-            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+            // The composition must survive the window being detached (accessibility overlay type
+            // changes) and outlive individual open/close cycles. Only the service destroys it.
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
                 val state by stateRepo.uiState.collectAsState()
                 val activeSheet by ControlPanelHost.activeSheet.collectAsState()
-                val coversStatusBar = coversStatusBarState.value
-                val actions = rememberActions()
+                val topInset = topInsetPx.intValue
+                val actions = remember { ControlPanelHost.createActions(this@ControlPanelOverlayService) }
+
+                LaunchedEffect(state.darkMode) {
+                    if (panelVisible) {
+                        applyStatusBarAppearance(state.darkMode)
+                    }
+                }
 
                 OneUi9ControlPanel(
                     state = state,
@@ -482,28 +754,36 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
                     progressProvider = { revealProgress.floatValue },
                     translateWithProgress = true,
                     activeSheet = activeSheet,
-                    coversSystemStatusBar = coversStatusBar,
+                    coversSystemStatusBar = true,
+                    statusBarInsetPx = topInset,
+                    mediaProgressFlow = ControlPanelHost.mediaProgressFlow(this@ControlPanelOverlayService),
                     onCloseSheet = { ControlPanelHost.closeSheet() },
                     onDismissPanelImmediate = {
                         ControlPanelHost.closeSheet()
                         dismissPanelAnimated()
                     },
                     onDragDismissDelta = { dy ->
-                        val distancePx = OPEN_DRAG_DISTANCE_DP * resources.displayMetrics.density
-                        val next = (revealProgress.floatValue + dy / distancePx).coerceIn(0f, 1f)
+                        val next = (revealProgress.floatValue + dy / openDistancePx()).coerceIn(0f, 1f)
                         updateInteractiveDrag(next)
                     },
                     onDragDismissEnd = { totalDy ->
                         if (totalDy < -48f || revealProgress.floatValue < 0.72f) {
-                            animateProgressTo(0f, -1.5f) { detachPanel() }
+                            animateProgressTo(0f, -1.5f) { hidePanelWindow() }
                         } else {
                             animateProgressTo(1f, 1.5f)
                         }
                     },
                     onSwitchToNotifications = {
                         if (currentConfig.pullDownStyle == PanelPullDownStyle.SEPARATE) {
-                            dismissPanelAnimated()
+                            // Hand off to the real shade in one motion: start the system expansion
+                            // and drop our window behind it instead of running two closing springs.
+                            val handoffGeneration = panelGeneration
                             ControlPanelHost.expandNotificationShade(this@ControlPanelOverlayService)
+                            mainHandler.postDelayed({
+                                if (panelVisible && panelGeneration == handoffGeneration) {
+                                    dismissPanelImmediate()
+                                }
+                            }, 280L)
                         }
                     }
                 )
@@ -519,14 +799,20 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
         return root
     }
 
-    private fun rememberActions() = ControlPanelHost.createActions(this)
-
     private fun animateProgressTo(
         target: Float,
         initialVelocityPerSec: Float,
         onComplete: (() -> Unit)? = null
     ) {
         cancelAnimations()
+
+        // Respect the system "remove animations" accessibility setting, exactly like SystemUI.
+        if (!systemAnimationsEnabled()) {
+            revealProgress.floatValue = target.coerceIn(0f, 1f)
+            onComplete?.invoke()
+            return
+        }
+
         val holder = androidx.dynamicanimation.animation.FloatValueHolder(revealProgress.floatValue * 1000f)
         val spring = SpringAnimation(holder).apply {
             spring = SpringForce(target * 1000f).apply {
@@ -549,6 +835,28 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
         spring.start()
     }
 
+    private var animationsEnabledCache = true
+    private var animationsEnabledCachedAtMs = 0L
+
+    private fun systemAnimationsEnabled(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        if (now - animationsEnabledCachedAtMs < ANIMATOR_SCALE_CACHE_MS) {
+            return animationsEnabledCache
+        }
+        animationsEnabledCachedAtMs = now
+        animationsEnabledCache = try {
+            @Suppress("DEPRECATION")
+            Settings.Global.getFloat(
+                contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f
+            ) != 0f
+        } catch (_: Throwable) {
+            true
+        }
+        return animationsEnabledCache
+    }
+
     private fun cancelAnimations() {
         settleAnimator?.cancel()
         settleAnimator = null
@@ -562,6 +870,29 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
         if (view == null || params == null || !view.isAttachedToWindow) return
         try {
             wm.updateViewLayout(view, params)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun registerSystemDialogReceiver() {
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_CLOSE_SYSTEM_DIALOGS)
+        }
+        try {
+            ContextCompat.registerReceiver(
+                this,
+                systemDialogReceiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun unregisterSystemDialogReceiver() {
+        try {
+            unregisterReceiver(systemDialogReceiver)
         } catch (_: Throwable) {
         }
     }
@@ -631,11 +962,13 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
 
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouchEvent(event: MotionEvent): Boolean {
-            if (panelAttached && !trackingDownSwipe) {
+            if (panelVisible && !trackingDownSwipe) {
                 return false
             }
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    // Composition and window are ready before the finger travels past slop.
+                    preparePanelForGesture()
                     downRawX = event.rawX
                     downRawY = event.rawY
                     trackingDownSwipe = false
@@ -653,8 +986,7 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
                         beginInteractiveDrag()
                     }
                     if (trackingDownSwipe) {
-                        val openDistancePx = OPEN_DRAG_DISTANCE_DP * resources.displayMetrics.density
-                        val progress = (dy / openDistancePx).coerceIn(0f, 1f)
+                        val progress = (dy / openDistancePx()).coerceIn(0f, 1f)
                         updateInteractiveDrag(progress)
                     }
                     return true
@@ -672,6 +1004,8 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
 
                     if (trackingDownSwipe) {
                         endInteractiveDrag(velocityY)
+                    } else {
+                        releasePanelWindowIfIdle()
                     }
                     trackingDownSwipe = false
                     return true
@@ -690,7 +1024,7 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
 
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouchEvent(event: MotionEvent): Boolean {
-            if (panelAttached) {
+            if (panelVisible) {
                 return false
             }
             when (event.actionMasked) {

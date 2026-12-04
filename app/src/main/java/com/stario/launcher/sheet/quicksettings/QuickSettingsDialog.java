@@ -91,21 +91,12 @@ public class QuickSettingsDialog extends SheetDialogFragment {
         }
     }
 
-    private boolean statusBarHidden = false;
-
-    @Override
-    public void onStart() {
-        super.onStart();
-        if (!statusBarHidden) {
-            statusBarHidden = true;
-            QuickSettingsComposeBridge.setDialogSystemStatusBarVisible(getDialog(), false);
-        }
-    }
-
     private void setupSheetCallbacks() {
         addOnShowListener(() -> {
-            statusBarHidden = true;
-            QuickSettingsComposeBridge.setDialogSystemStatusBarVisible(getDialog(), false);
+            boolean darkPanel = (getResources().getConfiguration().uiMode
+                    & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                    == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+            QuickSettingsComposeBridge.applyStatusBarAppearance(getDialog(), darkPanel);
             View parent = rootView != null ? (View) rootView.getParent() : null;
             View coordinator = parent != null ? (View) parent.getParent() : null;
             if (coordinator != null && coordinator.getHeight() > 0 && rootView != null) {
@@ -122,10 +113,6 @@ public class QuickSettingsDialog extends SheetDialogFragment {
                 behavior.addSheetCallback(new SheetBehavior.SheetCallback() {
                     @Override
                     public void onSlide(@NonNull View sheet, float slideOffset) {
-                        if (slideOffset > 0.05f && !statusBarHidden) {
-                            statusBarHidden = true;
-                            QuickSettingsComposeBridge.setDialogSystemStatusBarVisible(getDialog(), false);
-                        }
                         if (panelHolder != null) {
                             panelHolder.updateSlideProgress(slideOffset);
                         }
@@ -134,14 +121,10 @@ public class QuickSettingsDialog extends SheetDialogFragment {
                     @Override
                     public void onStateChanged(@NonNull View sheet, int newState) {
                         if (newState == SheetBehavior.STATE_EXPANDED) {
-                            statusBarHidden = true;
-                            QuickSettingsComposeBridge.setDialogSystemStatusBarVisible(getDialog(), false);
                             if (panelHolder != null) {
                                 panelHolder.updateSlideProgress(1f);
                             }
                         } else if (newState == SheetBehavior.STATE_COLLAPSED) {
-                            statusBarHidden = false;
-                            QuickSettingsComposeBridge.setDialogSystemStatusBarVisible(getDialog(), true);
                             ControlPanelHost.INSTANCE.closeSheet();
                         }
                     }
