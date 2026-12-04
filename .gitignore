@@ -1,8 +1,56 @@
+# Build & Gradle artifacts
 .gradle/
 .kotlin/
-.idea/
 build/
-keystore/
-TODO.md
+*/build/
+.cxx/
+.externalNativeBuild/
+
+# IDE & Editor files
+.idea/
+*.iml
+captures/
+*.swp
+*.swo
+*~
+
+# OS metadata
+.DS_Store
+Thumbs.db
+
+# Local configuration & personal notes
 local.properties
+TODO.md
+
+# Keystores, signing secrets & credentials (never publish)
+keystore/
+keystores/
+release.keystore
+*.jks
+*.keystore
+*.bks
+*.p12
+*.pfx
+*.pem
+*.key
+*.pk8
+*.der
+*.gpg
+*.asc
+signing.properties
+keystore.properties
+secrets.properties
+.env
+.env.*
+*.env
+google-services.json
+*secret*
+*credentials*
+
+# Compiled APKs, bundles & release staging directories
+*.apk
+*.aab
+*.apks
+*.idsig
 release_binaries/
+release_assets/
