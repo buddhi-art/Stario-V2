@@ -23,16 +23,17 @@
 
 ## About This Fork
 
-**Stario V2** is a modernized, performance-focused fork of the minimalist Stario Android launcher (`v2.17`). Alongside the classic distraction-free home, Glance bar, drawer, Briefing reader, and Widgets sheets, Stario V2 introduces a pinned home workspace with folders and notification dots, `SpringAnimation` transition physics, optional root enhancements, and a custom Jetpack Compose **Control Panel** with true **Dual Shade** support.
+**Stario V2** is a modernized, performance-focused fork of the minimalist Stario Android launcher (`v2.18`). Alongside the classic distraction-free home, Glance bar, drawer, Briefing reader, and Widgets sheets, Stario V2 introduces a pinned home workspace with folders and notification dots, `SpringAnimation` transition physics, optional root enhancements, and a custom Jetpack Compose **Control Panel** with true **Dual Shade** support.
 
 ---
 
 ## Features
 
 ### Control Panel & Dual Shade (Root-Enhanced)
-* **Zero-Blur, Zero-Transparency Dual-Tone UI**: High-contrast, 100% opaque Light and Dark theme palettes (`OneUi9Themes`) paired with GPU-only `graphicsLayer` slide translation and zero per-frame WindowManager re-layouts—built to stay locked at 60/120Hz without stutter on mid-range GPUs.
+* **Warm, pre-composed overlay**: The panel is composed once on the main thread's idle slot and kept alive; no window stays attached while idle. Opening the panel is a window add plus a translation animation instead of a 1,450-line Compose inflation, so gestures never carry composition work.
+* **Zero-Blur, Zero-Transparency Dual-Tone UI**: High-contrast, 100% opaque Light and Dark theme palettes (`OneUi9Themes`) with GPU-only `graphicsLayer` translation, no per-frame WindowManager re-layouts, and no system-bar show/hide animations. The panel tracks the finger 1:1 and settles on a no-bounce spring.
 * **True Dual Shade (`Separate` vs `Together`)**:
-  * **Global Top-Edge Triggers**: Configurable left/right top-edge swipe zones (`ControlPanelOverlayService` via `AccessibilityService` or `SYSTEM_ALERT_WINDOW`) pull down either the **Notification Shade** or the **Control Panel** from any app.
+  * **Global Top-Edge Triggers**: Configurable left/right swipe zones (`ControlPanelOverlayService` via `AccessibilityService` or `SYSTEM_ALERT_WINDOW`) pull down either the **Notification Shade** or the **Control Panel** from any app. The strip is anchored directly below the system status bar because on AOSP/Pixel OS the status bar window always owns the very top edge (see *Platform notes* below).
   * **Home Screen Split Pull-Down**: Downward swipes on the home screen (`SheetsFocusController`) split cleanly between Notification Shade and Control Panel, with quick horizontal header swipe switching while the panel is open.
 * **Full System Controls & Inline Detail Sheets**:
   * Split-action **Wi-Fi** and **Bluetooth** pills (tap icon well to toggle; tap body or long-press for inline network scan / paired device switcher sheets).
@@ -50,6 +51,17 @@
 * **Fluid Physics & App Transitions**: Continuous `SpringAnimation` sheet dynamics, hyperbolic overscroll resistance, cached icon rendering (`IconRenderCache`), and icon-anchored launch/return animations (`FloatingIconOverlay`, `AppTransitionManager`).
 * **Root Systemize Mode (Optional, in Settings)**: Asynchronous root status check (`RootManager`), root screen-off lock, and 1-tap Magisk / KernelSU / APatch module zip export for `priv-app` remote app transition permissions.
 * **Modular Minimalist Launcher**: Material You dynamic theming, Glance bar (clock/date, `met.no` weather, active media), alphabetical app drawer with fuzzy matching (`JaroWinklerDistance`), custom icon packs and shapes, RSS/Atom **Briefing** feed reader, and Android App **Widgets** sheet.
+
+### Performance & Stability Model
+* **Main-thread-free system state**: All Settings / AudioManager / Connectivity / battery reads run on a single background executor; observers only ever schedule a coalesced snapshot (max one per 120 ms). The panel's own brightness/volume writes are excluded from the ContentObserver loop, so scrubbing a slider no longer re-reads the whole system state per frame.
+* **Narrow observation**: Only the exact Settings keys the panel renders are observed (16 URIs), instead of the whole `System`/`Secure`/`Global` namespaces of every app on the device.
+* **Battery and media off the critical path**: Battery is read from the cached sticky broadcast; playback position ticks on a dedicated flow so a playing song only invalidates the seek bar, not the panel.
+* **Lifecycle safety**: The overlay closes on screen-off / home / "close system dialogs", survives configuration changes, and re-attaches when accessibility or overlay permissions change.
+
+### Platform Notes (Pixel OS / AOSP)
+* Android compositing order places app overlay windows (both `TYPE_APPLICATION_OVERLAY` and `TYPE_ACCESSIBILITY_OVERLAY`) **below** the status bar window. A third-party app therefore cannot own the swipe that starts inside the status bar strip — SystemUI receives that gesture first. Fully replacing the system shade is only possible by replacing/modifying SystemUI itself (ROM or privileged system app), not by an installable launcher.
+* Stario's practical entry points are: the home-screen pull-down (fully in-process, fastest), the **Control Panel QS tile**, the accessibility shortcut, and the top-edge strip placed just below the status bar (default 28 dp tall, starting at the status bar's bottom edge). Configure the trigger width under *Control Panel → Setup* to match your hand.
+* The system status bar stays visible and live over the panel (as with the stock Pixel shade); panel content is inset below it and the status bar icon appearance is kept in sync with the panel theme.
 
 ---
 
