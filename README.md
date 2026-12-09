@@ -23,7 +23,7 @@
 
 ## About This Fork
 
-**Stario V2** is a modernized, performance-focused fork of the minimalist Stario Android launcher (`v2.18`). Alongside the classic distraction-free home, Glance bar, drawer, Briefing reader, and Widgets sheets, Stario V2 introduces a pinned home workspace with folders and notification dots, `SpringAnimation` transition physics, optional root enhancements, and a custom Jetpack Compose **Control Panel** with true **Dual Shade** support.
+**Stario V2** is a modernized, performance-focused fork of the minimalist Stario Android launcher (`v2.19`). Alongside the classic distraction-free home, Glance bar, drawer, Briefing reader, and Widgets sheets, Stario V2 introduces a pinned home workspace with folders and notification dots, `SpringAnimation` transition physics, optional root enhancements, and a custom Jetpack Compose **Control Panel** with true **Dual Shade** support.
 
 ---
 

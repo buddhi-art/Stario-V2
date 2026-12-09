@@ -17,8 +17,8 @@ android {
         applicationId 'com.stario.launcher'
         minSdkVersion 29
         targetSdkVersion 36
-        versionCode 99
-        versionName '2.18'
+        versionCode 100
+        versionName '2.19'
     }
 
     signingConfigs {
