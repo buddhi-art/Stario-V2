@@ -187,7 +187,7 @@ public class WidgetListAdapter extends RecyclerView.Adapter<WidgetListAdapter.Vi
                             activity.getResources().getString(R.string.widget_many)));
 
             holder.itemView.setOnClickListener(v -> {
-                Vibrations.getInstance().vibrate();
+                Vibrations.tryVibrate();
 
                 holder.adapter = new WidgetItemAdapter(activity, data, requestListener);
                 holder.widgets.setAdapter(holder.adapter);

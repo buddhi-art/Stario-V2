@@ -25,6 +25,9 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
+import android.util.Log
+
+private const val TAG = "DetailSheetsRepository"
 
 data class WifiNetworkItem(
     val ssid: String,
@@ -92,7 +95,8 @@ class DetailSheetsRepository private constructor(private val appContext: Context
                         )
                     }
                 }
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "loadWifiNetworks: non-fatal failure", t)
             }
         }
 
@@ -173,7 +177,8 @@ class DetailSheetsRepository private constructor(private val appContext: Context
         }
         val device = try {
             adapter.bondedDevices?.firstOrNull { it.address == item.address }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "toggleBluetoothDeviceConnection: non-fatal failure", t)
             null
         } ?: return@withContext false
 
@@ -189,7 +194,8 @@ class DetailSheetsRepository private constructor(private val appContext: Context
                                     val method = proxy.javaClass.getMethod(methodName, BluetoothDevice::class.java)
                                     val ok = (method.invoke(proxy, device) as? Boolean) == true
                                     if (ok) invoked = true
-                                } catch (_: Throwable) {
+                                } catch (t: Throwable) {
+                                    Log.w(TAG, "onServiceConnected: non-fatal failure", t)
                                 }
                                 adapter.closeProfileProxy(profileId, proxy)
                             }
@@ -284,7 +290,8 @@ class DetailSheetsRepository private constructor(private val appContext: Context
                         )
                     )
                 }
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "loadAudioOutputRoutes: non-fatal failure", t)
             }
         }
 
@@ -320,7 +327,8 @@ class DetailSheetsRepository private constructor(private val appContext: Context
             try {
                 MediaRouter2.getInstance(appContext).transferTo(item.routeInfo)
                 return
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "selectAudioRoute: non-fatal failure", t)
             }
         }
         openIntent(Intent(Settings.ACTION_CAST_SETTINGS))
@@ -328,6 +336,11 @@ class DetailSheetsRepository private constructor(private val appContext: Context
 
     @Suppress("DEPRECATION")
     suspend fun loadSmartHomeProviders(): List<SmartHomeProviderItem> = withContext(Dispatchers.IO) {
+        // ControlsProviderService (and its SERVICE_CONTROLS action) only exists from API 30.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return@withContext emptyList()
+        }
+
         val intent = Intent(ControlsProviderService.SERVICE_CONTROLS)
         val services = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -338,7 +351,8 @@ class DetailSheetsRepository private constructor(private val appContext: Context
             } else {
                 appContext.packageManager.queryIntentServices(intent, 0)
             }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "loadSmartHomeProviders: non-fatal failure", t)
             emptyList()
         }
 
@@ -362,7 +376,8 @@ class DetailSheetsRepository private constructor(private val appContext: Context
         try {
             appContext.startActivity(sysControls)
             return
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "launchSmartHomeProvider: non-fatal failure", t)
         }
         if (provider != null) {
             val appIntent = appContext.packageManager.getLaunchIntentForPackage(provider.packageName)
@@ -376,7 +391,8 @@ class DetailSheetsRepository private constructor(private val appContext: Context
         try {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             appContext.startActivity(intent)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "openIntent: non-fatal failure", t)
         }
     }
 

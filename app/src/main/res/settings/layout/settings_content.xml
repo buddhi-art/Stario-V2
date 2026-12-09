@@ -103,6 +103,7 @@
             app:carbon_cornerRadius="5dp">
 
             <ImageView
+                android:importantForAccessibility="no"
                 android:layout_width="24dp"
                 android:layout_height="24dp"
                 android:src="@drawable/ic_theme" />
@@ -175,6 +176,7 @@
             app:carbon_cornerRadius="5dp">
 
             <ImageView
+                android:importantForAccessibility="no"
                 android:layout_width="24dp"
                 android:layout_height="24dp"
                 android:src="@drawable/ic_hidden" />
@@ -225,6 +227,7 @@
             app:carbon_cornerRadius="5dp">
 
             <ImageView
+                android:importantForAccessibility="no"
                 android:layout_width="24dp"
                 android:layout_height="24dp"
                 android:src="@drawable/ic_icons" />
@@ -280,6 +283,7 @@
                 android:orientation="horizontal">
 
                 <ImageView
+                    android:importantForAccessibility="no"
                     android:layout_width="24dp"
                     android:layout_height="24dp"
                     android:src="@drawable/ic_icons" />
@@ -376,6 +380,7 @@
             app:carbon_cornerRadius="5dp">
 
             <ImageView
+                android:importantForAccessibility="no"
                 android:layout_width="24dp"
                 android:layout_height="24dp"
                 android:src="@drawable/ic_search_engine" />
@@ -426,6 +431,7 @@
             app:carbon_cornerRadius="5dp">
 
             <ImageView
+                android:importantForAccessibility="no"
                 android:layout_width="24dp"
                 android:layout_height="24dp"
                 android:src="@drawable/ic_search_results" />
@@ -558,6 +564,7 @@
             app:carbon_cornerRadius="5dp">
 
             <ImageView
+                android:importantForAccessibility="no"
                 android:layout_width="24dp"
                 android:layout_height="24dp"
                 android:src="@drawable/ic_memory" />
@@ -644,6 +651,7 @@
             app:carbon_cornerRadius="5dp">
 
             <ImageView
+                android:importantForAccessibility="no"
                 android:layout_width="24dp"
                 android:layout_height="24dp"
                 android:src="@drawable/ic_api" />
@@ -695,6 +703,7 @@
             app:carbon_cornerRadius="5dp">
 
             <ImageView
+                android:importantForAccessibility="no"
                 android:layout_width="24dp"
                 android:layout_height="24dp"
                 android:src="@drawable/ic_control_panel" />
@@ -803,6 +812,7 @@
                 android:padding="20dp">
 
                 <ImageView
+                    android:importantForAccessibility="no"
                     android:layout_width="match_parent"
                     android:layout_height="40dp"
                     android:layout_marginTop="10dp"

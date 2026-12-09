@@ -17,82 +17,115 @@
 
 package com.stario.launcher.ui.utils;
 
+import android.annotation.SuppressLint;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.os.Build;
+import android.util.Log;
+
+import androidx.annotation.Nullable;
 
 import com.stario.launcher.utils.Utils;
 
 /**
- * Legacy broadcast receiver watcher for Intent.ACTION_CLOSE_SYSTEM_DIALOGS.
- * @deprecated Deprecated on Android 12+ (API 31+) as the system dialogs broadcast is blocked for
- * 3rd-party launchers. Modern Home and gesture detection is handled via Activity.onNewIntent().
+ * Legacy broadcast receiver watcher for {@link Intent#ACTION_CLOSE_SYSTEM_DIALOGS}.
+ *
+ * <p>This is the only way to observe a home/recent press on Android 10–11 (API 29–30). From
+ * Android 12 (API 31) the broadcast is no longer delivered to third-party launchers, so
+ * {@link #startWatch()} becomes a no-op there and home detection is handled by
+ * {@code Launcher#onNewIntent()}. The class is kept because dropping it would regress API 29–30
+ * behaviour.</p>
+ *
+ * <p>Registration intentionally uses the application context so no {@code Activity} is retained by
+ * the process-wide receiver registry.</p>
  */
 @Deprecated
 public class HomeWatcher {
+    private static final String TAG = "HomeWatcher";
+
     private final IntentFilter filter;
     private final Context context;
 
     private InnerReceiver receiver;
     private OnHomePressedListener listener;
+    private boolean registered;
 
-    public HomeWatcher(Context context) {
-        this.context = context;
-        filter = new IntentFilter(Intent.ACTION_CLOSE_SYSTEM_DIALOGS);
+    public HomeWatcher(@Nullable Context context) {
+        this.context = context != null ? context.getApplicationContext() : null;
+        this.filter = new IntentFilter(Intent.ACTION_CLOSE_SYSTEM_DIALOGS);
     }
 
     public void setOnHomePressedListener(OnHomePressedListener listener) {
         this.listener = listener;
-        receiver = new InnerReceiver();
+        this.receiver = new InnerReceiver();
     }
 
+    /**
+     * Whether this device can still deliver the legacy broadcast at all.
+     */
+    public static boolean isSupported() {
+        return !Utils.isMinimumSDK(Build.VERSION_CODES.S);
+    }
+
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
     public void startWatch() {
-        if (receiver != null) {
-            // Android 12+ restricts ACTION_CLOSE_SYSTEM_DIALOGS; onNewIntent in Launcher handles home detection.
-            if (Utils.isMinimumSDK(Build.VERSION_CODES.S)) {
-                return;
+        if (receiver == null || context == null || registered) {
+            return;
+        }
+
+        // Android 12+ restricts ACTION_CLOSE_SYSTEM_DIALOGS; onNewIntent in Launcher handles home detection.
+        if (!isSupported()) {
+            return;
+        }
+
+        try {
+            if (Utils.isMinimumSDK(Build.VERSION_CODES.TIRAMISU)) {
+                context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                context.registerReceiver(receiver, filter);
             }
-            try {
-                if (Utils.isMinimumSDK(Build.VERSION_CODES.TIRAMISU)) {
-                    context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
-                } else {
-                    // noinspection UnspecifiedRegisterReceiverFlag
-                    context.registerReceiver(receiver, filter);
-                }
-            } catch (Exception ignored) {
-            }
+            registered = true;
+        } catch (Exception exception) {
+            Log.w(TAG, "startWatch: could not register home watcher", exception);
         }
     }
 
     public void stopWatch() {
-        if (receiver != null) {
-            try {
-                context.unregisterReceiver(receiver);
-            } catch (Exception ignored) {
-            }
+        if (receiver == null || context == null || !registered) {
+            return;
+        }
+
+        registered = false;
+
+        try {
+            context.unregisterReceiver(receiver);
+        } catch (IllegalArgumentException exception) {
+            Log.w(TAG, "stopWatch: receiver was not registered", exception);
         }
     }
 
     class InnerReceiver extends BroadcastReceiver {
-        final String SYSTEM_DIALOG_REASON_RECENT_APPS = "recentapps";
-        final String SYSTEM_DIALOG_REASON_HOME_KEY = "homekey";
+        private static final String SYSTEM_DIALOG_REASON_RECENT_APPS = "recentapps";
+        private static final String SYSTEM_DIALOG_REASON_HOME_KEY = "homekey";
 
         @Override
         public void onReceive(Context context, Intent intent) {
+            if (intent == null) {
+                return;
+            }
+
             String action = intent.getAction();
 
             if (action != null &&
                     action.equals(Intent.ACTION_CLOSE_SYSTEM_DIALOGS)) {
                 String reason = intent.getStringExtra("reason");
 
-                if (reason != null) {
-                    if (listener != null) {
-                        if (reason.equals(SYSTEM_DIALOG_REASON_HOME_KEY) ||
-                                reason.equals(SYSTEM_DIALOG_REASON_RECENT_APPS)) {
-                            listener.onHomePressed();
-                        }
+                if (reason != null && listener != null) {
+                    if (reason.equals(SYSTEM_DIALOG_REASON_HOME_KEY) ||
+                            reason.equals(SYSTEM_DIALOG_REASON_RECENT_APPS)) {
+                        listener.onHomePressed();
                     }
                 }
             }

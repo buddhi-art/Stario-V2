@@ -75,4 +75,9 @@ public class ClickableRecyclerView extends RecyclerView {
 
         return result;
     }
+
+    @Override
+    public boolean performClick() {
+        return super.performClick();
+    }
 }

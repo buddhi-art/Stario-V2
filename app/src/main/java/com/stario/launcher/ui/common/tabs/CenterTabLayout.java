@@ -88,7 +88,19 @@ public class CenterTabLayout extends SmartTabLayout {
 
     @Override
     public boolean onTouchEvent(MotionEvent ev) {
+        if (ev != null && ev.getAction() == MotionEvent.ACTION_UP) {
+            performClick();
+        }
+
+        // Touch handling is delegated to the tab children; this container is never clickable.
         return false;
+    }
+
+    @Override
+    public boolean performClick() {
+        // Satisfies accessibility contracts for a container that overrides onTouchEvent but has no
+        // click behaviour of its own.
+        return super.performClick();
     }
 
     @Override

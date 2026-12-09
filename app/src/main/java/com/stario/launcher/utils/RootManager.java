@@ -17,6 +17,7 @@
 
 package com.stario.launcher.utils;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
@@ -214,7 +215,8 @@ public final class RootManager {
         try {
             return appContext.checkSelfPermission(PERMISSION_CONTROL_REMOTE_APP_TRANSITION_ANIMATIONS)
                     == PackageManager.PERMISSION_GRANTED;
-        } catch (Throwable ignored) {
+        } catch (Throwable exception) {
+            Log.w(TAG, "hasRemoteTransitionPermission: permission check failed", exception);
             return false;
         }
     }
@@ -227,7 +229,8 @@ public final class RootManager {
                     || sourceDir.startsWith("/system_ext/priv-app/")
                     || sourceDir.startsWith("/product/priv-app/")
                     || sourceDir.startsWith("/vendor/priv-app/"));
-        } catch (Throwable ignored) {
+        } catch (Throwable exception) {
+            Log.w(TAG, "isInstalledAsPrivApp: could not resolve application info", exception);
             return false;
         }
     }
@@ -871,6 +874,7 @@ public final class RootManager {
         });
     }
 
+    @SuppressLint("SdCardPath")
     public void clearPackageCacheAsync(@NonNull String packageName, long userId,
                                        @Nullable Callback<ActionResult> callback) {
         if (!SAFE_PACKAGE_PATTERN.matcher(packageName).matches() || userId < 0) {
@@ -914,7 +918,9 @@ public final class RootManager {
                     if (isPrivileged) {
                         denyList.add(perm);
                     }
-                } catch (PackageManager.NameNotFoundException ignored) {
+                } catch (PackageManager.NameNotFoundException exception) {
+                    // The permission is declared by the app but unknown to this system image.
+                    Log.w(TAG, "collectExtraPrivilegedPermissions: unknown permission " + perm, exception);
                 }
             }
         } catch (Throwable t) {
@@ -1141,7 +1147,8 @@ public final class RootManager {
                     while ((line = reader.readLine()) != null) {
                         output.append(line).append('\n');
                     }
-                } catch (IOException ignored) {
+                } catch (IOException exception) {
+                    Log.w(TAG, "runSuCommand: failed reading su output", exception);
                 }
             }, "Stario-RootRead");
             readerThread.start();
@@ -1163,7 +1170,8 @@ public final class RootManager {
             if (process != null) {
                 try {
                     process.destroy();
-                } catch (Throwable ignored) {
+                } catch (Throwable exception) {
+                    Log.w(TAG, "runSuCommand: failed destroying process", exception);
                 }
             }
         }

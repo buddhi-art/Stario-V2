@@ -56,8 +56,10 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import android.util.Log;
 
 class FeedPageAdapter extends RecyclerView.Adapter<FeedPageAdapter.ViewHolder> {
+    private static final String TAG = "FeedPageAdapter";
     private static final Safelist CONTENT_SAFELIST = new Safelist() {
         {
             addTags(
@@ -132,7 +134,7 @@ class FeedPageAdapter extends RecyclerView.Adapter<FeedPageAdapter.ViewHolder> {
             itemView.setOnClickListener(this);
 
             description.setOnSpanClickListener((view, span) -> {
-                Vibrations.getInstance().vibrate();
+                Vibrations.tryVibrate();
                 span.onClick(view);
             });
         }
@@ -145,7 +147,7 @@ class FeedPageAdapter extends RecyclerView.Adapter<FeedPageAdapter.ViewHolder> {
             }
 
             RssItem item = items.get(index);
-            Vibrations.getInstance().vibrate();
+            Vibrations.tryVibrate();
 
             String targetUrl = null;
             if (item.getLink() != null && !item.getLink().isBlank()) {
@@ -159,7 +161,8 @@ class FeedPageAdapter extends RecyclerView.Adapter<FeedPageAdapter.ViewHolder> {
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 try {
                     context.startActivity(intent);
-                } catch (ActivityNotFoundException ignored) {
+                } catch (ActivityNotFoundException swallowed) {
+                    Log.w(TAG, "shouldUpdate: non-fatal failure", swallowed);
                 }
             }
         }

@@ -480,7 +480,8 @@ public final class IconPackManager {
                     if (appFilterStream != null) {
                         try {
                             appFilterStream.close();
-                        } catch (IOException ignored) {
+                        } catch (IOException swallowed) {
+                            Log.w(TAG, "getIcons: non-fatal failure", swallowed);
                         }
                     }
 

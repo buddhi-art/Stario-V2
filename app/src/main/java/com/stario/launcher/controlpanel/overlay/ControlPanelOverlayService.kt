@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.util.Log
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
@@ -25,6 +26,7 @@ import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.compose.runtime.LaunchedEffect
@@ -72,6 +74,7 @@ import kotlin.math.roundToInt
 class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
 
     companion object {
+        private const val TAG = "ControlPanelOverlay"
         const val ACTION_START_TRIGGER = "com.stario.launcher.controlpanel.START_TRIGGER"
         const val ACTION_OPEN_PANEL = "com.stario.launcher.controlpanel.OPEN_PANEL"
         const val ACTION_DISMISS_PANEL = "com.stario.launcher.controlpanel.DISMISS_PANEL"
@@ -333,7 +336,8 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
     private fun refreshOverlayPermission() {
         overlayPermissionGranted = try {
             Settings.canDrawOverlays(this)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "refreshOverlayPermission: non-fatal failure", t)
             false
         }
     }
@@ -364,7 +368,8 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
                 triggerParams = params
                 triggerWindowManager = wm
                 view.visibility = View.VISIBLE
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "ensureTriggerAttached: non-fatal failure", t)
                 triggerView = null
                 triggerParams = null
                 triggerWindowManager = null
@@ -395,7 +400,8 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
                 notificationTriggerParams = params
                 notificationTriggerWindowManager = wm
                 view.visibility = View.VISIBLE
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "ensureNotificationTriggerState: non-fatal failure", t)
                 notificationTriggerView = null
                 notificationTriggerParams = null
                 notificationTriggerWindowManager = null
@@ -412,7 +418,8 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
             val wm = triggerWindowManager ?: activeWindowManager
             try {
                 wm.removeViewImmediate(view)
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "detachTrigger: non-fatal failure", t)
             }
             triggerView = null
             triggerParams = null
@@ -426,7 +433,8 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
         val wm = notificationTriggerWindowManager ?: activeWindowManager
         try {
             wm.removeViewImmediate(view)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "detachNotificationTrigger: non-fatal failure", t)
         }
         notificationTriggerView = null
         notificationTriggerParams = null
@@ -469,14 +477,26 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
             // edge of the display. Anchoring the strip directly below it is the only placement
             // that reliably receives the swipe on AOSP / Pixel OS.
             y = resolveStatusBarHeightPx()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            }
+            layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
     }
 
     private fun resolveStatusBarHeightPx(): Int {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val metrics = getSystemService(WindowManager::class.java).currentWindowMetrics
+                return metrics.windowInsets.getInsetsIgnoringVisibility(
+                    WindowInsets.Type.statusBars()
+                ).top
+            } catch (t: Throwable) {
+                Log.w(TAG, "resolveStatusBarHeightPx: falling back to platform dimension", t)
+            }
+        }
+
+        // API 29 has no supported way to query the status bar height without a View; the platform
+        // dimension is the only option left there.
+        @Suppress("DiscouragedApi", "InternalInsetResource")
         val resId = resources.getIdentifier("status_bar_height", "dimen", "android")
         return if (resId > 0) {
             resources.getDimensionPixelSize(resId)
@@ -516,10 +536,8 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
         ).apply {
             gravity = Gravity.TOP or gravityHorizontal
             y = resolveStatusBarHeightPx()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            }
+            layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
     }
 
@@ -547,10 +565,8 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
             alpha = if (visible) 1f else 0f
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED or
                 WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            }
+            layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 // Edge-to-edge: system bar insets must never resize the overlay window.
                 setFitInsetsTypes(0)
@@ -609,7 +625,8 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
             panelParams = params
             panelWindowAttached = true
             true
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "attachPanelWindow: non-fatal failure", t)
             panelWindowManager = null
             panelParams = null
             panelWindowAttached = false
@@ -638,7 +655,8 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
         if (root != null) {
             try {
                 wm.removeViewImmediate(root)
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "removePanelWindow: non-fatal failure", t)
             }
         }
         panelWindowAttached = false
@@ -696,7 +714,8 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
             val controller = ViewCompat.getWindowInsetsController(root) ?: return
             controller.isAppearanceLightStatusBars = !darkPanel
             controller.isAppearanceLightNavigationBars = !darkPanel
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "applyStatusBarAppearance: non-fatal failure", t)
         }
     }
 
@@ -707,7 +726,8 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
         panelParams = params
         try {
             wm.updateViewLayout(root, params)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "applyPanelWindowState: non-fatal failure", t)
         }
     }
 
@@ -851,7 +871,8 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
                 Settings.Global.ANIMATOR_DURATION_SCALE,
                 1f
             ) != 0f
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "systemAnimationsEnabled: non-fatal failure", t)
             true
         }
         return animationsEnabledCache
@@ -870,7 +891,8 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
         if (view == null || params == null || !view.isAttachedToWindow) return
         try {
             wm.updateViewLayout(view, params)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "safeUpdateViewLayout: non-fatal failure", t)
         }
     }
 
@@ -886,30 +908,30 @@ class ControlPanelOverlayService : Service(), ControlPanelHost.HostDelegate {
                 filter,
                 ContextCompat.RECEIVER_NOT_EXPORTED
             )
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "registerSystemDialogReceiver: non-fatal failure", t)
         }
     }
 
     private fun unregisterSystemDialogReceiver() {
         try {
             unregisterReceiver(systemDialogReceiver)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "unregisterSystemDialogReceiver: non-fatal failure", t)
         }
     }
 
     private fun startAsForeground() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "One UI 9 Control Panel",
-                NotificationManager.IMPORTANCE_MIN
-            ).apply {
-                setShowBadge(false)
-                description = "Keeps the top-edge swipe Control Panel gesture responsive"
-            }
-            nm.createNotificationChannel(channel)
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "One UI 9 Control Panel",
+            NotificationManager.IMPORTANCE_MIN
+        ).apply {
+            setShowBadge(false)
+            description = "Keeps the top-edge swipe Control Panel gesture responsive"
         }
+        nm.createNotificationChannel(channel)
 
         val setupIntent = PendingIntent.getActivity(
             this,

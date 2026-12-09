@@ -36,6 +36,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.FileInputStream
+import android.util.Log
+
+private const val TAG = "ControlPanelMediaRepository"
 
 /**
  * Reactive media session mirror backed by [MediaSessionManager] and [NotificationService].
@@ -175,7 +178,8 @@ class ControlPanelMediaRepository private constructor(private val appContext: Co
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try {
             appContext.startActivity(launchIntent)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "openMediaApp: non-fatal failure", t)
         }
     }
 
@@ -223,21 +227,24 @@ class ControlPanelMediaRepository private constructor(private val appContext: Co
         if (receiverRegistered) {
             try {
                 appContext.unregisterReceiver(notificationReceiver)
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "unregisterListeners: non-fatal failure", t)
             }
             receiverRegistered = false
         }
         if (sessionsRegistered && mediaSessionManager != null) {
             try {
                 mediaSessionManager.removeOnActiveSessionsChangedListener(sessionsChangedListener)
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "unregisterListeners: non-fatal failure", t)
             }
             sessionsRegistered = false
         }
         controllerCallbacks.forEach { (controller, callback) ->
             try {
                 controller.unregisterCallback(callback)
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "unregisterListeners: non-fatal failure", t)
             }
         }
         controllerCallbacks.clear()
@@ -250,7 +257,8 @@ class ControlPanelMediaRepository private constructor(private val appContext: Co
             controllerCallbacks.remove(old)?.let { cb ->
                 try {
                     old.unregisterCallback(cb)
-                } catch (_: Throwable) {
+                } catch (t: Throwable) {
+                    Log.w(TAG, "syncControllerCallbacks: non-fatal failure", t)
                 }
             }
         }
@@ -387,7 +395,8 @@ class ControlPanelMediaRepository private constructor(private val appContext: Co
                     Palette.from(bmp).generate().let { pal ->
                         pal.getVibrantColor(pal.getMutedColor(0))
                     }.takeIf { it != 0 }
-                } catch (_: Throwable) {
+                } catch (t: Throwable) {
+                    Log.w(TAG, "resolveAlbumArtAsync: non-fatal failure", t)
                     null
                 }
             } else {
@@ -422,7 +431,8 @@ class ControlPanelMediaRepository private constructor(private val appContext: Co
                 stream?.use {
                     BitmapFactory.decodeStream(it)?.let { decoded -> return decoded }
                 }
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "extractAlbumArt: non-fatal failure", t)
             }
         }
 

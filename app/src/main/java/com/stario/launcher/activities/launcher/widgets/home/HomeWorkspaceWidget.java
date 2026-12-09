@@ -274,7 +274,8 @@ public final class HomeWorkspaceWidget {
                 q.setPackage(application.getInfo().packageName);
                 List<ShortcutInfo> shortcuts = launcherApps.getShortcuts(q, application.getProfile());
                 menu.addShortcuts(launcherApps, shortcuts);
-            } catch (SecurityException ignored) {
+            } catch (SecurityException swallowed) {
+                Log.w(TAG, "showAppPopup: non-fatal failure", swallowed);
             }
         }
 
@@ -427,13 +428,13 @@ public final class HomeWorkspaceWidget {
                 appHolder.notificationDot.setVisibility(count > 0 ? View.VISIBLE : View.GONE);
 
                 appHolder.itemView.setOnClickListener(v -> {
-                    Vibrations.getInstance().vibrate();
+                    Vibrations.tryVibrate();
                     if (app != LauncherApplication.FALLBACK_APP) {
                         app.launch(activity, appHolder.icon);
                     }
                 });
                 appHolder.itemView.setOnLongClickListener(v -> {
-                    Vibrations.getInstance().vibrate();
+                    Vibrations.tryVibrate();
                     if (app != LauncherApplication.FALLBACK_APP) {
                         showAppPopup(appHolder.icon, app, item, appHolder);
                     }
@@ -486,11 +487,11 @@ public final class HomeWorkspaceWidget {
                 folderHolder.label.setVisibility(showLabels ? View.VISIBLE : View.GONE);
 
                 folderHolder.itemView.setOnClickListener(v -> {
-                    Vibrations.getInstance().vibrate();
+                    Vibrations.tryVibrate();
                     new HomeFolderDialog(activity, item.id).show();
                 });
                 folderHolder.itemView.setOnLongClickListener(v -> {
-                    Vibrations.getInstance().vibrate();
+                    Vibrations.tryVibrate();
                     showFolderPopup(folderHolder.previewContainer, item, folderHolder);
                     return true;
                 });

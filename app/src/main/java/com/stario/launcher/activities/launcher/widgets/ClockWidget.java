@@ -69,7 +69,7 @@ public class ClockWidget {
                 .inflate(R.layout.home_clock, gridItem, false);
         root.setHapticFeedbackEnabled(false);
         root.setOnTouchListener(SheetsFocusController.createClickTouchListener(view -> {
-            Vibrations.getInstance().vibrate();
+            Vibrations.tryVibrate();
 
             Intent intent = new Intent(AlarmClock.ACTION_SHOW_ALARMS);
             if (intent.resolveActivity(activity.getPackageManager()) != null) {

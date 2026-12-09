@@ -52,6 +52,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -64,6 +65,19 @@ public final class RemoteTransitionHelper {
     private static final String TAG = "RemoteTransitionHelper";
     public static final String PERMISSION_CONTROL_REMOTE_APP_TRANSITION_ANIMATIONS =
             "android.permission.CONTROL_REMOTE_APP_TRANSITION_ANIMATIONS";
+
+    /**
+     * Reflection against framework internals legitimately fails on some OEM/API combinations.
+     * Log the first failure per operation so field reports are diagnosable, without flooding
+     * the log from per-frame code paths.
+     */
+    private static final Set<String> LOGGED_REFLECTION_FAILURES = ConcurrentHashMap.newKeySet();
+
+    private static void logReflectionFailure(String operation, Throwable throwable) {
+        if (LOGGED_REFLECTION_FAILURES.add(operation)) {
+            Log.w(TAG, operation + " unavailable on this build: " + throwable);
+        }
+    }
 
     private static final int MODE_OPENING = 0;
     private static final int MODE_CLOSING = 1;
@@ -136,7 +150,8 @@ public final class RemoteTransitionHelper {
         try {
             return context.checkSelfPermission(PERMISSION_CONTROL_REMOTE_APP_TRANSITION_ANIMATIONS)
                     == PackageManager.PERMISSION_GRANTED;
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            logReflectionFailure("hasPrivilegedPermission", t);
             return false;
         }
     }
@@ -242,7 +257,8 @@ public final class RemoteTransitionHelper {
         try {
             Method unregisterMethod = Activity.class.getMethod("unregisterRemoteAnimations");
             unregisterMethod.invoke(activity);
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            logReflectionFailure("unregisterLauncherReturnAnimations", t);
         }
     }
 
@@ -493,7 +509,8 @@ public final class RemoteTransitionHelper {
                 if (finalStartTx != null) {
                     try {
                         finalStartTx.apply();
-                    } catch (Throwable ignored) {
+                    } catch (Throwable t) {
+                        logReflectionFailure("handleRemoteTransitionStart", t);
                     }
                 }
                 finishRemoteTransitionCallback(finalFinishCb);
@@ -509,7 +526,8 @@ public final class RemoteTransitionHelper {
                     if (p != null) {
                         rootOffset.set(p.x, p.y);
                     }
-                } catch (Throwable ignored) {
+                } catch (Throwable t) {
+                    logReflectionFailure("handleRemoteTransitionStart", t);
                 }
 
                 SurfaceControl openingLeash = null;
@@ -538,7 +556,8 @@ public final class RemoteTransitionHelper {
                         try {
                             int activityType = (int) taskInfo.getClass().getMethod("getActivityType").invoke(taskInfo);
                             isHomeTask = (activityType == ACTIVITY_TYPE_HOME);
-                        } catch (Throwable ignored) {
+                        } catch (Throwable t) {
+                            logReflectionFailure("handleRemoteTransitionStart", t);
                         }
 
                         if ((mode == TRANSIT_OPEN || mode == TRANSIT_TO_FRONT) && !isHomeTask && openingLeash == null) {
@@ -821,7 +840,8 @@ public final class RemoteTransitionHelper {
             try {
                 txSetPositionMethod.invoke(tx, leash, x, y);
                 return;
-            } catch (Throwable ignored) {
+            } catch (Throwable t) {
+                logReflectionFailure("applyPosition", t);
                 txSetPositionMethod = null;
             }
         }
@@ -836,7 +856,8 @@ public final class RemoteTransitionHelper {
             try {
                 txSetMatrixMethod.invoke(tx, leash, sx, 0f, 0f, sy);
                 return;
-            } catch (Throwable ignored) {
+            } catch (Throwable t) {
+                logReflectionFailure("applyMatrix", t);
                 txSetMatrixMethod = null;
             }
         }
@@ -851,7 +872,8 @@ public final class RemoteTransitionHelper {
             try {
                 txSetWindowCropMethod.invoke(tx, leash, crop);
                 return;
-            } catch (Throwable ignored) {
+            } catch (Throwable t) {
+                logReflectionFailure("applyWindowCrop", t);
                 txSetWindowCropMethod = null;
             }
         }
@@ -865,7 +887,8 @@ public final class RemoteTransitionHelper {
         if (txSetCornerRadiusMethod != null) {
             try {
                 txSetCornerRadiusMethod.invoke(tx, leash, Math.max(0f, radius));
-            } catch (Throwable ignored) {
+            } catch (Throwable t) {
+                logReflectionFailure("applyCornerRadius", t);
                 txSetCornerRadiusMethod = null;
             }
         }
@@ -879,22 +902,26 @@ public final class RemoteTransitionHelper {
         try {
             txSetPositionMethod = SurfaceControl.Transaction.class.getMethod(
                     "setPosition", SurfaceControl.class, float.class, float.class);
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            logReflectionFailure("ensureSurfaceHiddenMethods", t);
         }
         try {
             txSetCornerRadiusMethod = SurfaceControl.Transaction.class.getMethod(
                     "setCornerRadius", SurfaceControl.class, float.class);
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            logReflectionFailure("ensureSurfaceHiddenMethods", t);
         }
         try {
             txSetWindowCropMethod = SurfaceControl.Transaction.class.getMethod(
                     "setWindowCrop", SurfaceControl.class, Rect.class);
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            logReflectionFailure("ensureSurfaceHiddenMethods", t);
         }
         try {
             txSetMatrixMethod = SurfaceControl.Transaction.class.getMethod(
                     "setMatrix", SurfaceControl.class, float.class, float.class, float.class, float.class);
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            logReflectionFailure("ensureSurfaceHiddenMethods", t);
         }
     }
 
@@ -1000,7 +1027,8 @@ public final class RemoteTransitionHelper {
                 }
 
                 this.veilLeash = veil;
-            } catch (Throwable ignored) {
+            } catch (Throwable t) {
+                logReflectionFailure("ensureSurfaceHiddenMethods", t);
                 this.veilLeash = null;
             }
         }
@@ -1166,12 +1194,14 @@ public final class RemoteTransitionHelper {
                     tx.setAlpha(secondaryLeash, 1f);
                 }
                 tx.apply();
-            } catch (Throwable ignored) {
+            } catch (Throwable t) {
+                logReflectionFailure("ensureSurfaceHiddenMethods", t);
             } finally {
                 if (staleVeil != null) {
                     try {
                         staleVeil.release();
-                    } catch (Throwable ignored) {
+                    } catch (Throwable t) {
+                        logReflectionFailure("ensureSurfaceHiddenMethods", t);
                     }
                 }
             }
@@ -1198,23 +1228,27 @@ public final class RemoteTransitionHelper {
                 if (currentThread != null) {
                     appThread = activityThreadClass.getMethod("getApplicationThread").invoke(currentThread);
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable t) {
+                logReflectionFailure("instantiateRemoteTransition", t);
             }
             if (appThread != null) {
                 return remoteTransitionClass.getConstructor(iRemoteTransitionClass, appThreadClass, String.class)
                         .newInstance(proxy, appThread, "StarioLaunch");
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            logReflectionFailure("instantiateRemoteTransition", t);
         }
         try {
             return remoteTransitionClass.getConstructor(iRemoteTransitionClass).newInstance(proxy);
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            logReflectionFailure("instantiateRemoteTransition", t);
         }
         try {
             Class<?> appThreadClass = Class.forName("android.app.IApplicationThread");
             return remoteTransitionClass.getConstructor(iRemoteTransitionClass, appThreadClass, String.class)
                     .newInstance(proxy, null, "StarioLaunch");
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            logReflectionFailure("instantiateRemoteTransition", t);
         }
         return null;
     }
@@ -1246,7 +1280,8 @@ public final class RemoteTransitionHelper {
         try {
             Field f = WindowManager.class.getField(name);
             return f.getInt(null);
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            logReflectionFailure("getWindowManagerIntConst", t);
             return fallback;
         }
     }
@@ -1257,7 +1292,8 @@ public final class RemoteTransitionHelper {
             f.setAccessible(true);
             Object v = f.get(null);
             return v instanceof String ? (String) v : fallback;
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            logReflectionFailure("getStaticStringField", t);
             return fallback;
         }
     }
@@ -1267,7 +1303,8 @@ public final class RemoteTransitionHelper {
             Field f = cls.getDeclaredField(name);
             f.setAccessible(true);
             return f.getInt(null);
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            logReflectionFailure("getStaticIntField", t);
             return fallback;
         }
     }
@@ -1327,7 +1364,8 @@ public final class RemoteTransitionHelper {
         try {
             Field f = cls.getField("CREATOR");
             return (Parcelable.Creator<?>) f.get(null);
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            logReflectionFailure("getCreator", t);
             return null;
         }
     }
@@ -1404,7 +1442,8 @@ public final class RemoteTransitionHelper {
                 int activityType = (int) wc.getClass().getMethod("getActivityType").invoke(wc);
                 return activityType == ACTIVITY_TYPE_HOME;
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            logReflectionFailure("isHomeTarget", t);
         }
         return false;
     }
@@ -1422,7 +1461,8 @@ public final class RemoteTransitionHelper {
                     return (ComponentName) realActivity;
                 }
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            logReflectionFailure("extractTargetComponent", t);
         }
         return null;
     }
@@ -1434,12 +1474,14 @@ public final class RemoteTransitionHelper {
         try {
             Field f = obj.getClass().getField(name);
             return f.get(obj);
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            logReflectionFailure("getField", t);
             try {
                 Field f = obj.getClass().getDeclaredField(name);
                 f.setAccessible(true);
                 return f.get(obj);
-            } catch (Throwable ignored2) {
+            } catch (Throwable t2) {
+                logReflectionFailure("getField", t2);
                 return null;
             }
         }

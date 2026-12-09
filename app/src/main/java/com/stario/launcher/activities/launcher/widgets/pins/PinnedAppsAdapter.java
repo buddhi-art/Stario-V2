@@ -164,7 +164,7 @@ class PinnedAppsAdapter extends RecyclerApplicationAdapter {
         @Override
         public View.OnClickListener getOnClickListener() {
             return view -> {
-                Vibrations.getInstance().vibrate();
+                Vibrations.tryVibrate();
 
                 int index = getBindingAdapterPosition();
                 if (index == RecyclerView.NO_POSITION) {

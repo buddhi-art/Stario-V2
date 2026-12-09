@@ -35,6 +35,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -267,7 +268,7 @@ public final class CategoryManager {
         }
 
         for (String tester : resolvedCategoryResources.values()) {
-            if (tester.toLowerCase().startsWith(input.toLowerCase())) {
+            if (tester.toLowerCase(Locale.ROOT).startsWith(input.toLowerCase(Locale.ROOT))) {
                 return tester;
             }
         }
@@ -275,7 +276,7 @@ public final class CategoryManager {
         for (Category category : categories) {
             String name = getCategoryName(category.identifier);
 
-            if (name != null && name.toLowerCase().startsWith(input.toLowerCase())) {
+            if (name != null && name.toLowerCase(Locale.ROOT).startsWith(input.toLowerCase(Locale.ROOT))) {
                 return name;
             }
         }

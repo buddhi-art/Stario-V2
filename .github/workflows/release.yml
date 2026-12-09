@@ -76,28 +76,21 @@ jobs:
           # 2. Copy Raw Unsigned Release APK
           cp app/build/outputs/apk/release/app-release-unsigned.apk "release_assets/Stario-${TAG}-unsigned.apk"
 
-          # 3. Sign the release APK.
-          # Use persistent secrets if available, otherwise generate a CI keystore.
+          # 3. Sign the release APK with the repository keystore.
+          # A release is never signed with a generated/ephemeral key: that would produce an APK
+          # whose signing identity is derived from a value committed to this public repository,
+          # so anyone could forge an identically-signed "official" build.
           BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
           echo "Using Android Build Tools at: $BUILD_TOOLS_DIR"
 
-          if [ -n "${KEYSTORE_BASE64:-}" ] && [ -n "${KEYSTORE_PASSWORD:-}" ] && [ -n "${KEY_ALIAS:-}" ] && [ -n "${KEY_PASSWORD:-}" ]; then
-            echo "Signing with repository keystore secrets."
-            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > release.keystore
-            chmod 600 release.keystore
-          else
-            echo "::notice::No signing secrets configured — generating a CI keystore for this build."
-            export KEYSTORE_PASSWORD="stario-ci-build"
-            export KEY_ALIAS="stario"
-            export KEY_PASSWORD="stario-ci-build"
-            keytool -genkeypair -v \
-              -keystore release.keystore \
-              -alias "$KEY_ALIAS" \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass "$KEYSTORE_PASSWORD" \
-              -keypass "$KEY_PASSWORD" \
-              -dname "CN=Stario CI, OU=CI, O=Stario, L=Unknown, ST=Unknown, C=US"
+          if [ -z "${KEYSTORE_BASE64:-}" ] || [ -z "${KEYSTORE_PASSWORD:-}" ] || [ -z "${KEY_ALIAS:-}" ] || [ -z "${KEY_PASSWORD:-}" ]; then
+            echo "::error::Release signing secrets are not configured (KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD). Refusing to publish a release signed with a generated, publicly reproducible key."
+            exit 1
           fi
+
+          echo "Signing with repository keystore secrets."
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > release.keystore
+          chmod 600 release.keystore
 
           "$BUILD_TOOLS_DIR/zipalign" -v -p 4 \
             app/build/outputs/apk/release/app-release-unsigned.apk \

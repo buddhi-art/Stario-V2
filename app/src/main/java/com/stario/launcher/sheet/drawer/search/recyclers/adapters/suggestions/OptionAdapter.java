@@ -49,6 +49,7 @@ import com.stario.launcher.utils.Utils;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 
 public class OptionAdapter extends SuggestionSearchAdapter {
     private static final String TAG = "com.stario.launcher.OptionAdapter";
@@ -106,7 +107,7 @@ public class OptionAdapter extends SuggestionSearchAdapter {
                     if (application != LauncherApplication.FALLBACK_APP &&
                             info.activityInfo != null &&
                             info.activityInfo.enabled && info.activityInfo.exported &&
-                            !info.activityInfo.name.toLowerCase().contains("redirect") &&
+                            !info.activityInfo.name.toLowerCase(Locale.ROOT).contains("redirect") &&
                             (info.activityInfo.permission == null ||
                                     ContextCompat.checkSelfPermission(activity, info.activityInfo.permission) == PackageManager.PERMISSION_GRANTED)) {
 

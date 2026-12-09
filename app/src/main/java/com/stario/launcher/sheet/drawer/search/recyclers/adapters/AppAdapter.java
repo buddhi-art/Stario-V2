@@ -40,6 +40,7 @@ import com.stario.launcher.ui.recyclers.async.InflationType;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 public class AppAdapter extends RecyclerApplicationAdapter
         implements Searchable {
@@ -87,7 +88,7 @@ public class AppAdapter extends RecyclerApplicationAdapter
         int close = 0;
 
         if (query != null && !query.isEmpty()) {
-            String filterPattern = query.toLowerCase();
+            String filterPattern = query.toLowerCase(Locale.ROOT);
 
             List<ProfileApplicationManager> profileManagers =
                     ProfileManager.getInstance().getProfiles();
@@ -101,7 +102,7 @@ public class AppAdapter extends RecyclerApplicationAdapter
                             manager.get(index, true) : manager.get(index);
 
                     if (application != null) {
-                        String lowercaseLabel = application.getLabel().toLowerCase();
+                        String lowercaseLabel = application.getLabel().toLowerCase(Locale.ROOT);
 
                         if (lowercaseLabel.startsWith(filterPattern)) {
                             filteredList.add(starting++, application);
@@ -172,8 +173,8 @@ public class AppAdapter extends RecyclerApplicationAdapter
         LauncherApplication application = getApplication(index);
         if (application != null && currentQuery != null && !currentQuery.isEmpty()) {
             String label = application.getLabel();
-            String queryLower = currentQuery.toLowerCase();
-            int substringStart = label.toLowerCase().indexOf(queryLower);
+            String queryLower = currentQuery.toLowerCase(Locale.ROOT);
+            int substringStart = label.toLowerCase(Locale.ROOT).indexOf(queryLower);
 
             if (substringStart >= 0 && substringStart + queryLower.length() <= label.length()) {
                 SpannableStringBuilder builder = new SpannableStringBuilder(label);

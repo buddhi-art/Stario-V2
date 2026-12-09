@@ -70,7 +70,18 @@ public class LockDetector extends DynamicGridLayout {
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+        if (event != null && event.getAction() == MotionEvent.ACTION_UP) {
+            performClick();
+        }
+
         return shouldIntercept || super.onTouchEvent(event);
+    }
+
+    @Override
+    public boolean performClick() {
+        // Double-tap-to-lock is handled in onInterceptTouchEvent; keep the accessibility contract
+        // intact for the grid container itself.
+        return super.performClick();
     }
 
     class DoubleTapDetector {

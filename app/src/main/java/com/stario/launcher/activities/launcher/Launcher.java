@@ -196,7 +196,7 @@ public class Launcher extends ThemedActivity {
 
         UiUtils.Notch.applyNotchMargin(controller, UiUtils.Notch.Treatment.CENTER);
         controller.setOnLongClickListener((v) -> {
-            Vibrations.getInstance().vibrate();
+            Vibrations.tryVibrate();
 
             displayLauncherOptions(this, controller);
             return true;

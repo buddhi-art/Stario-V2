@@ -21,6 +21,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.lang.ref.WeakReference
+import android.util.Log
+
+private const val TAG = "ControlPanelHost"
 
 /**
  * Process-wide host bridge for the One UI 9 Control Panel overlay.
@@ -94,19 +97,17 @@ object ControlPanelHost {
             action = ControlPanelOverlayService.ACTION_START_TRIGGER
         }
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                ContextCompat.startForegroundService(context, intent)
-            } else {
-                context.startService(intent)
-            }
-        } catch (_: Throwable) {
+            ContextCompat.startForegroundService(context, intent)
+        } catch (t: Throwable) {
+            Log.w(TAG, "ensureServiceRunning: non-fatal failure", t)
         }
     }
 
     fun stopService(context: Context) {
         try {
             context.stopService(Intent(context, ControlPanelOverlayService::class.java))
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "stopService: non-fatal failure", t)
         }
     }
 
@@ -121,12 +122,9 @@ object ControlPanelHost {
                 action = ControlPanelOverlayService.ACTION_OPEN_PANEL
             }
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    ContextCompat.startForegroundService(context, intent)
-                } else {
-                    context.startService(intent)
-                }
-            } catch (_: Throwable) {
+                ContextCompat.startForegroundService(context, intent)
+            } catch (t: Throwable) {
+                Log.w(TAG, "open: non-fatal failure", t)
             }
         }
     }
@@ -151,13 +149,15 @@ object ControlPanelHost {
                 if (a11y.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)) {
                     return
                 }
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "expandNotificationShade: non-fatal failure", t)
             }
         }
         try {
             UiUtils.expandStatusBar(context)
             return
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "expandNotificationShade: non-fatal failure", t)
         }
         if (PersistentRootShell.state.value.isGranted) {
             PersistentRootShell.execAsync("cmd statusbar expand-notifications")
@@ -273,7 +273,8 @@ object ControlPanelHost {
         try {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "startActivitySafe: non-fatal failure", t)
         }
     }
 }

@@ -32,6 +32,7 @@
         app:layout_constraintTop_toTopOf="parent">
 
         <ImageView
+            android:importantForAccessibility="no"
             android:id="@+id/album_cover"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
@@ -90,6 +91,7 @@
             </LinearLayout>
 
             <ImageView
+                android:importantForAccessibility="no"
                 android:id="@+id/play_pause"
                 android:layout_width="46dp"
                 android:layout_height="46dp"

@@ -38,6 +38,8 @@ import com.stario.launcher.ui.icons.AdaptiveIconView;
 import com.stario.launcher.ui.recyclers.FastScroller;
 import com.stario.launcher.ui.utils.animation.Animation;
 
+import java.util.Locale;
+
 public class ListAdapter extends RecyclerApplicationAdapter
         implements FastScroller.OnPopupViewUpdate,
         FastScroller.OnPopupViewReset {
@@ -154,7 +156,7 @@ public class ListAdapter extends RecyclerApplicationAdapter
         }
 
         if (oldScrollerPosition != index) {
-            Vibrations.getInstance().vibrate();
+            Vibrations.tryVibrate();
             RecyclerView.LayoutManager layoutManager = recyclerView.getLayoutManager();
 
             if (layoutManager != null) {
@@ -181,7 +183,7 @@ public class ListAdapter extends RecyclerApplicationAdapter
             String label = application.getLabel();
 
             if (!label.isEmpty()) {
-                textView.setText(String.valueOf(label.charAt(0)).toUpperCase());
+                textView.setText(String.valueOf(label.charAt(0)).toUpperCase(Locale.getDefault()));
             }
         }
     }

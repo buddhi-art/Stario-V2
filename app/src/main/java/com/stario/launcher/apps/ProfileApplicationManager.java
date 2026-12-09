@@ -565,7 +565,8 @@ public final class ProfileApplicationManager {
         if (launcherApps != null && callback != null) {
             try {
                 launcherApps.unregisterCallback(callback);
-            } catch (Exception ignored) {
+            } catch (Exception swallowed) {
+                Log.w(TAG, "destroy: non-fatal failure", swallowed);
             }
         }
         listeners.clear();

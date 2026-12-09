@@ -51,6 +51,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
@@ -86,7 +87,7 @@ public class AutosuggestAdapter extends SuggestionSearchAdapter {
         }
 
         if (!searchPreferences.getBoolean(ONLINE_SUGGESTIONS, false)) {
-            currentQuery = query != null ? query.toLowerCase() : "";
+            currentQuery = query != null ? query.toLowerCase(Locale.ROOT) : "";
             if (!suggestionResults.isEmpty()) {
                 suggestionResults.clear();
                 notifyInternal();
@@ -96,7 +97,7 @@ public class AutosuggestAdapter extends SuggestionSearchAdapter {
 
         if (query != null && !query.isEmpty()) {
             SearchEngine engine = SearchEngine.getEngine(activity.getApplicationContext());
-            String constraint = query.toLowerCase();
+            String constraint = query.toLowerCase(Locale.ROOT);
             currentQuery = constraint;
 
             runningTask = Utils.submitTask(() -> {

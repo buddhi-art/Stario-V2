@@ -18,9 +18,11 @@
 package com.stario.launcher.ui;
 
 import android.app.Activity;
+import android.content.ComponentCallbacks;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.ContextWrapper;
+import android.content.res.Configuration;
 import android.database.ContentObserver;
 import android.net.Uri;
 import android.os.Build;
@@ -28,6 +30,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
+import android.util.Log;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
@@ -43,6 +46,7 @@ import java.util.Set;
 import java.util.WeakHashMap;
 
 public class Measurements {
+    private static final String TAG = "Measurements";
     public static final int HEADER_SIZE_DP = 250;
     private static final ObservableObject<Integer> NAV_HEIGHT = new ObservableObject<>(0);
     private static final ObservableObject<Integer> SYS_UI_HEIGHT = new ObservableObject<>(0);
@@ -55,26 +59,74 @@ public class Measurements {
     private static final Object OBSERVER_LOCK = new Object();
 
     private static ContentObserver contentObserver = null;
-    private static boolean measured = false;
-    private static int defaultPadding;
-    private static int width;
-    private static int height;
-    private static float dp;
-    private static int dpi;
-    private static float sp;
+    private static Context appContext = null;
+    private static boolean configCallbacksRegistered = false;
+
+    private static volatile boolean measured = false;
+    private static volatile int defaultPadding;
+    private static volatile int width;
+    private static volatile int height;
+    private static volatile float dp;
+    private static volatile int dpi;
+    private static volatile float sp;
+
+    /**
+     * Activities that declare {@code android:configChanges="orientation|screenSize"} are not
+     * recreated on rotation or fold/unfold, so the static metrics must be refreshed explicitly.
+     * Registering on the application keeps that independent of any single Activity lifecycle.
+     */
+    private static final ComponentCallbacks CONFIG_CALLBACKS = new ComponentCallbacks() {
+        @Override
+        public void onConfigurationChanged(@NonNull Configuration newConfig) {
+            refreshDisplayMetrics();
+        }
+
+        @Override
+        public void onLowMemory() {
+        }
+    };
 
     public static void measure(@NonNull View root, OnMeasureRoot onMeasureListener) {
         LISTENERS.put(root, onMeasureListener);
         measure(root);
     }
 
-    public static void remeasure(View root) {
-        if (root != null && measured) {
-            if (LISTENERS.containsKey(root)) {
-                measure(root);
-            }
-        } else {
-            throw new RuntimeException("remeasure() should not be called without a prior measure() call.");
+    /**
+     * Re-reads the shared metrics for {@code root}.
+     *
+     * <p>Previously this threw when called before {@link #measure(View, OnMeasureRoot)}. That turned
+     * a recoverable ordering issue into a crash, so it now logs and measures instead.</p>
+     */
+    public static void remeasure(@Nullable View root) {
+        if (root == null) {
+            return;
+        }
+
+        if (!measured) {
+            Log.w(TAG, "remeasure() called before an initial measure(); measuring now.");
+        }
+
+        measure(root);
+    }
+
+    private static void refreshDisplayMetrics() {
+        Context context = appContext;
+
+        if (context == null) {
+            return;
+        }
+
+        try {
+            DisplayMetrics displayMetrics = context.getResources().getDisplayMetrics();
+
+            dp = displayMetrics.density;
+            dpi = displayMetrics.densityDpi;
+            sp = displayMetrics.scaledDensity;
+            width = displayMetrics.widthPixels;
+            height = displayMetrics.heightPixels;
+            defaultPadding = dpToPx(20);
+        } catch (Exception exception) {
+            Log.w(TAG, "refreshDisplayMetrics: could not refresh display metrics", exception);
         }
     }
 
@@ -89,7 +141,15 @@ public class Measurements {
             context = ((ContextWrapper) context).getBaseContext();
         }
 
+        Context rootContext = root.getContext();
+        if (rootContext != null) {
+            appContext = rootContext.getApplicationContext() != null
+                    ? rootContext.getApplicationContext()
+                    : rootContext;
+        }
+
         registerContentObservers(root.getContext());
+        registerConfigCallbacks();
         DisplayMetrics displayMetrics = root.getResources().getDisplayMetrics();
 
         dp = displayMetrics.density;
@@ -135,6 +195,19 @@ public class Measurements {
         root.requestApplyInsets();
 
         measured = true;
+    }
+
+    private static void registerConfigCallbacks() {
+        if (configCallbacksRegistered || appContext == null) {
+            return;
+        }
+
+        try {
+            appContext.registerComponentCallbacks(CONFIG_CALLBACKS);
+            configCallbacksRegistered = true;
+        } catch (Exception exception) {
+            Log.w(TAG, "registerConfigCallbacks: could not register configuration callbacks", exception);
+        }
     }
 
     private static Context unwrapObserverContext(@NonNull Context context) {
@@ -224,7 +297,8 @@ public class Measurements {
 
                 try {
                     appContext.getContentResolver().unregisterContentObserver(contentObserver);
-                } catch (Exception ignored) {
+                } catch (Exception swallowed) {
+                    Log.w(TAG, "unregisterContentObservers: non-fatal failure", swallowed);
                 }
                 contentObserver = null;
             }

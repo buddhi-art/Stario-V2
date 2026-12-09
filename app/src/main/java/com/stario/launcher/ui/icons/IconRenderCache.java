@@ -61,12 +61,14 @@ import java.io.Serializable;
 import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.Arrays;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Off-thread icon pre-compositor, adaptive background color extractor, and LRU/disk bitmap cache.
@@ -84,6 +86,9 @@ public final class IconRenderCache {
     private static final int SAMPLE_SIZE = 16;
     private static final int MAX_MEMORY_CACHE_BYTES = 16 * 1024 * 1024;
     private static final int MIN_MEMORY_CACHE_BYTES = 4 * 1024 * 1024;
+    private static final long MAX_DISK_CACHE_BYTES = 64L * 1024L * 1024L;
+    private static final float DISK_CACHE_TRIM_TARGET_FRACTION = 0.75f;
+    private static final int DISK_PRUNE_CHECK_INTERVAL = 16;
 
     private static volatile IconRenderCache instance;
 
@@ -101,6 +106,8 @@ public final class IconRenderCache {
     private final Paint bitmapPaint;
     private final ColorMatrixColorFilter grayscaleFilter;
     private final AtomicInteger configVersion;
+    private final AtomicInteger diskWritesSincePrune;
+    private final AtomicLong diskCacheBytes;
     private final File diskCacheDir;
     private final Drawable managedBadgeDrawable;
 
@@ -155,11 +162,15 @@ public final class IconRenderCache {
         this.bitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
 
         this.configVersion = new AtomicInteger(1);
+        this.diskWritesSincePrune = new AtomicInteger();
+        this.diskCacheBytes = new AtomicLong(-1L);
         this.diskCacheDir = new File(appContext.getCacheDir(), DISK_CACHE_DIR);
         if (!diskCacheDir.exists()) {
             //noinspection ResultOfMethodCallIgnored
             diskCacheDir.mkdirs();
         }
+        // Trim an oversized cache left behind by an earlier run without delaying startup.
+        this.diskIoExecutor.execute(this::pruneDiskCache);
 
         Drawable badge = ResourcesCompat.getDrawable(
                 appContext.getResources(),
@@ -733,6 +744,62 @@ public final class IconRenderCache {
         }
     }
 
+    /**
+     * Bounds the on-disk icon cache.
+     *
+     * <p>Entries are keyed by a hash of the full render configuration (shape algorithm, corner
+     * radius, target size, saturation, badge flag...), so changing any icon setting writes an
+     * entirely new set of PNGs instead of reusing the old ones. Nothing else removes the stale
+     * entries, so the directory would otherwise grow without limit across setting changes.</p>
+     */
+    private void pruneDiskCache() {
+        try {
+            File[] files = diskCacheDir.listFiles();
+            if (files == null) {
+                diskCacheBytes.set(0L);
+                return;
+            }
+
+            // Oldest first: the least recently baked renders go first.
+            Arrays.sort(files, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
+
+            long total = 0L;
+            for (File file : files) {
+                total += file.length();
+            }
+            diskCacheBytes.set(total);
+
+            if (total <= MAX_DISK_CACHE_BYTES) {
+                return;
+            }
+
+            long budget = (long) (MAX_DISK_CACHE_BYTES * DISK_CACHE_TRIM_TARGET_FRACTION);
+            for (File file : files) {
+                if (total <= budget) {
+                    break;
+                }
+
+                long length = file.length();
+                if (file.delete()) {
+                    total -= length;
+                }
+            }
+            diskCacheBytes.set(total);
+        } catch (Exception exception) {
+            Log.w(TAG, "pruneDiskCache failed", exception);
+        }
+    }
+
+    private void onDiskWriteCompleted(@NonNull File written) {
+        diskCacheBytes.addAndGet(written.length());
+
+        if (diskWritesSincePrune.incrementAndGet() >= DISK_PRUNE_CHECK_INTERVAL
+                || diskCacheBytes.get() > MAX_DISK_CACHE_BYTES) {
+            diskWritesSincePrune.set(0);
+            pruneDiskCache();
+        }
+    }
+
     private void enqueueDiskWrite(@NonNull File targetFile, @NonNull Bitmap bitmap) {
         // Skip disk write during unit test stubs or if bitmap cannot be copied
         if (bitmap.isRecycled()) {
@@ -751,11 +818,14 @@ public final class IconRenderCache {
             try (FileOutputStream fos = new FileOutputStream(tmp)) {
                 snapshot.compress(Bitmap.CompressFormat.PNG, 100, fos);
                 fos.flush();
-                if (!tmp.renameTo(targetFile)) {
+                if (tmp.renameTo(targetFile)) {
+                    onDiskWriteCompleted(targetFile);
+                } else {
                     //noinspection ResultOfMethodCallIgnored
                     tmp.delete();
                 }
             } catch (Exception exception) {
+                Log.w(TAG, "Failed to persist icon to disk cache", exception);
                 //noinspection ResultOfMethodCallIgnored
                 tmp.delete();
             } finally {

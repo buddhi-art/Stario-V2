@@ -366,4 +366,10 @@
     <string name="control_panel_setup_incomplete">%1$d/%2$d permissions verified • Tap to configure</string>
     <string name="cancel">Cancel</string>
     <string name="developer_email">buddhi.bit0658@balmikilincoln.edu.np</string>
+    <string name="widget_preview_size_s">S</string>
+    <string name="widget_preview_size_m">M</string>
+    <string name="widget_preview_size_l">L</string>
+    <string name="widget_preview_size_xl">XL</string>
+    <string name="weather_direction_placeholder">N</string>
+    <string name="search_suggestion_arrow">↗</string>
 </resources>

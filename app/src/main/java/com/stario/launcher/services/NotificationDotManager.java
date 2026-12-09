@@ -24,6 +24,7 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.os.Build;
 import android.service.notification.StatusBarNotification;
+import android.util.Log;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -41,6 +42,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * so drawer, search, home screen icons, and folders can display live notification dots.
  */
 public final class NotificationDotManager {
+    private static final String TAG = "NotificationDotManager";
     public interface Listener {
         void onNotificationDotsChanged();
     }
@@ -51,6 +53,9 @@ public final class NotificationDotManager {
     private final SharedPreferences settingsPrefs;
     private final ConcurrentHashMap<String, Integer> packageCounts = new ConcurrentHashMap<>();
     private final CopyOnWriteArrayList<Listener> listeners = new CopyOnWriteArrayList<>();
+
+    private volatile BroadcastReceiver notificationReceiver;
+    private volatile SharedPreferences.OnSharedPreferenceChangeListener preferenceChangeListener;
 
     private NotificationDotManager(@NonNull Context context) {
         this.appContext = context.getApplicationContext();
@@ -118,13 +123,19 @@ public final class NotificationDotManager {
                 Map<String, Integer> map = NotificationService.convertToNotificationMap(active);
                 packageCounts.clear();
                 packageCounts.putAll(map);
-            } catch (Throwable ignored) {
+            } catch (Throwable swallowed) {
+                Log.w(TAG, "seedFromRunningService: non-fatal failure", swallowed);
             }
         }
     }
 
     @SuppressWarnings("unchecked")
     private void registerReceiver() {
+        if (notificationReceiver != null) {
+            // registerReceiver is not idempotent; guard against a second registration.
+            return;
+        }
+
         BroadcastReceiver receiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
@@ -165,18 +176,54 @@ public final class NotificationDotManager {
         IntentFilter filter = new IntentFilter();
         filter.addAction(NotificationService.NOTIFICATIONS_EVENT);
         filter.addAction(NotificationService.UPDATE_NOTIFICATIONS);
-        if (Utils.isMinimumSDK(Build.VERSION_CODES.TIRAMISU)) {
-            appContext.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
-        } else {
-            //noinspection UnspecifiedRegisterReceiverFlag
-            appContext.registerReceiver(receiver, filter);
+        try {
+            if (Utils.isMinimumSDK(Build.VERSION_CODES.TIRAMISU)) {
+                appContext.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                //noinspection UnspecifiedRegisterReceiverFlag
+                appContext.registerReceiver(receiver, filter);
+            }
+            notificationReceiver = receiver;
+        } catch (Exception exception) {
+            Log.w(TAG, "registerReceiver: could not register notification receiver", exception);
+            return;
         }
 
-        settingsPrefs.registerOnSharedPreferenceChangeListener((prefs, key) -> {
-            if (NotificationService.NOTIFICATION_DOTS.equals(key)) {
-                notifyListeners();
+        if (preferenceChangeListener == null) {
+            preferenceChangeListener = (prefs, key) -> {
+                if (NotificationService.NOTIFICATION_DOTS.equals(key)) {
+                    notifyListeners();
+                }
+            };
+            settingsPrefs.registerOnSharedPreferenceChangeListener(preferenceChangeListener);
+        }
+    }
+
+    /**
+     * Detaches the process-wide listeners.
+     *
+     * <p>The manager is an application-scoped singleton, so this is not needed for correctness at
+     * runtime, but it keeps {@link #registerReceiver()} idempotent and lets owners (and tests)
+     * release the receiver explicitly.</p>
+     */
+    public void release() {
+        BroadcastReceiver receiver = notificationReceiver;
+        notificationReceiver = null;
+
+        if (receiver != null) {
+            try {
+                appContext.unregisterReceiver(receiver);
+            } catch (IllegalArgumentException exception) {
+                Log.w(TAG, "release: notification receiver was not registered", exception);
             }
-        });
+        }
+
+        SharedPreferences.OnSharedPreferenceChangeListener listener = preferenceChangeListener;
+        preferenceChangeListener = null;
+
+        if (listener != null) {
+            settingsPrefs.unregisterOnSharedPreferenceChangeListener(listener);
+        }
     }
 
     private void notifyListeners() {

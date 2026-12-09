@@ -57,6 +57,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.regex.Matcher;
@@ -124,7 +125,7 @@ public class WebAdapter extends AbstractSearchListAdapter<WebAdapter.ViewHolder>
 
         if (searchEnabled && apiKey != null &&
                 !apiKey.isEmpty() && query != null && !query.isEmpty()) {
-            String constraint = query.toLowerCase();
+            String constraint = query.toLowerCase(Locale.ROOT);
 
             CompletableFuture<ArrayList<WebEntry>> task = Utils.submitTask(() -> {
                 ArrayList<WebEntry> results = new ArrayList<>();

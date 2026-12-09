@@ -67,7 +67,8 @@ public class NotificationService extends NotificationListenerService {
         instance = this;
         try {
             ControlPanelMediaRepository.Companion.getInstance(getApplicationContext()).refreshSessions();
-        } catch (Throwable ignored) {
+        } catch (Throwable swallowed) {
+            Log.w(TAG, "onListenerConnected: non-fatal failure", swallowed);
         }
 
         try {

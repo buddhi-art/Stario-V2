@@ -74,7 +74,17 @@ public class CustomSwipeRefreshLayout extends SwipeRefreshLayout {
             return true;
         }
 
+        if (event.getAction() == MotionEvent.ACTION_UP) {
+            performClick();
+        }
+
         return super.onTouchEvent(event);
+    }
+
+    @Override
+    public boolean performClick() {
+        // The layout only observes pull gestures; taps are handled by its content.
+        return super.performClick();
     }
 
     @Override

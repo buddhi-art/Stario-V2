@@ -371,7 +371,7 @@ public abstract class RecyclerApplicationAdapter
 
         public View.OnLongClickListener getOnLongClickListener() {
             return view -> {
-                Vibrations.getInstance().vibrate();
+                Vibrations.tryVibrate();
 
                 int index = getBindingAdapterPosition();
                 if (index == RecyclerView.NO_POSITION) {
@@ -392,7 +392,7 @@ public abstract class RecyclerApplicationAdapter
 
         public View.OnClickListener getOnClickListener() {
             return view -> {
-                Vibrations.getInstance().vibrate();
+                Vibrations.tryVibrate();
 
                 int index = getBindingAdapterPosition();
                 if (index == RecyclerView.NO_POSITION) {

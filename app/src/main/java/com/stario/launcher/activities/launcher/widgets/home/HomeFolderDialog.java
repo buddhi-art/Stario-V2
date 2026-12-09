@@ -142,7 +142,7 @@ public final class HomeFolderDialog extends PersistentFullscreenDialog {
         });
 
         addBtn.setOnClickListener(v -> {
-            Vibrations.getInstance().vibrate();
+            Vibrations.tryVibrate();
             HomeAppPickerDialog.showAddAppsToFolder(activity, folderId);
         });
 
@@ -294,7 +294,8 @@ public final class HomeFolderDialog extends PersistentFullscreenDialog {
                 q.setPackage(application.getInfo().packageName);
                 List<ShortcutInfo> shortcuts = launcherApps.getShortcuts(q, application.getProfile());
                 menu.addShortcuts(launcherApps, shortcuts);
-            } catch (SecurityException ignored) {
+            } catch (SecurityException swallowed) {
+                Log.w(TAG, "showFolderAppMenu: non-fatal failure", swallowed);
             }
         }
 
@@ -386,12 +387,12 @@ public final class HomeFolderDialog extends PersistentFullscreenDialog {
             holder.notificationDot.setVisibility(dotCount > 0 ? View.VISIBLE : View.GONE);
 
             holder.itemView.setOnClickListener(v -> {
-                Vibrations.getInstance().vibrate();
+                Vibrations.tryVibrate();
                 app.launch(activity, holder.icon);
                 HomeFolderDialog.super.dismiss();
             });
             holder.itemView.setOnLongClickListener(v -> {
-                Vibrations.getInstance().vibrate();
+                Vibrations.tryVibrate();
                 if (touchHelper != null) {
                     showFolderAppMenu(holder.itemView, holder.icon, app, holder, touchHelper);
                 }

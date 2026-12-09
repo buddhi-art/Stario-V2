@@ -35,6 +35,7 @@
                 android:fontFamily="@font/dm_sans_bold"
                 android:hint="@string/folder_name_hint"
                 android:imeOptions="actionDone"
+                android:importantForAutofill="no"
                 android:inputType="textCapWords"
                 android:letterSpacing="-0.02"
                 android:maxLines="1"

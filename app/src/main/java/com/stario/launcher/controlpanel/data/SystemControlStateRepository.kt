@@ -60,6 +60,9 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
+import android.util.Log
+
+private const val TAG = "SystemControlStateRepository"
 
 data class VolumeStreamsState(
     val music: Int = 0,
@@ -302,7 +305,8 @@ class SystemControlStateRepository private constructor(private val appContext: C
             updateBatteryCache(
                 appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
             )
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "init: could not seed battery cache from sticky broadcast", t)
         }
         resolveTorchCameraAsync()
 
@@ -391,7 +395,8 @@ class SystemControlStateRepository private constructor(private val appContext: C
         readExecutor.execute {
             val snapshot = try {
                 readStateSnapshot()
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "startRefresh: non-fatal failure", t)
                 null
             }
 
@@ -430,7 +435,8 @@ class SystemControlStateRepository private constructor(private val appContext: C
 
         val wifiEnabled = try {
             wifiManager?.isWifiEnabled ?: (Settings.Global.getInt(cr, Settings.Global.WIFI_ON, 0) != 0)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "readStateSnapshot: non-fatal failure", t)
             Settings.Global.getInt(cr, Settings.Global.WIFI_ON, 0) != 0
         }
         val wifiConnected = isWifiConnected()
@@ -451,7 +457,8 @@ class SystemControlStateRepository private constructor(private val appContext: C
         } else {
             val op = try {
                 telephonyManager?.networkOperatorName?.trim()
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "readStateSnapshot: non-fatal failure", t)
                 null
             }
             if (op.isNullOrEmpty()) "Mobile network" else op
@@ -460,13 +467,15 @@ class SystemControlStateRepository private constructor(private val appContext: C
         val batteryInfo = readBatteryStatus()
         val alarmSet = try {
             alarmManager?.nextAlarmClock != null
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "readStateSnapshot: non-fatal failure", t)
             false
         }
 
         val brightnessFloat = try {
             Settings.System.getFloat(cr, "screen_brightness_float", -1f)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "readStateSnapshot: non-fatal failure", t)
             -1f
         }
         val brightnessFrac = if (brightnessFloat in 0f..1f) {
@@ -542,10 +551,9 @@ class SystemControlStateRepository private constructor(private val appContext: C
         _uiState.update { it.copy(wifiEnabled = next, wifiSsid = if (next) it.wifiSsid else null) }
         if (PersistentRootShell.state.value.isGranted) {
             PersistentRootShell.setWifiEnabled(next) { delayedRefresh() }
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            launchSettingsIntent(Intent(Settings.Panel.ACTION_WIFI))
         } else {
-            launchSettingsIntent(Intent(Settings.ACTION_WIFI_SETTINGS))
+            // Settings.Panel.ACTION_WIFI is available from API 29, which is this app's minSdk.
+            launchSettingsIntent(Intent(Settings.Panel.ACTION_WIFI))
         }
     }
 
@@ -620,7 +628,8 @@ class SystemControlStateRepository private constructor(private val appContext: C
                 try {
                     ContentResolver.setMasterSyncAutomatically(next)
                     refreshAllStates()
-                } catch (_: Throwable) {
+                } catch (t: Throwable) {
+                    Log.w(TAG, "toggleTile: non-fatal failure", t)
                     PersistentRootShell.execAsync("settings put global auto_sync ${if (next) 1 else 0}") {
                         delayedRefresh()
                     }
@@ -702,7 +711,8 @@ class SystemControlStateRepository private constructor(private val appContext: C
             Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS, value)
             try {
                 Settings.System.putFloat(cr, "screen_brightness_float", floatValue)
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "writeBrightness: non-fatal failure", t)
             }
         } else if (PersistentRootShell.state.value.isGranted) {
             PersistentRootShell.setScreenBrightness(value, floatValue)
@@ -832,7 +842,8 @@ class SystemControlStateRepository private constructor(private val appContext: C
             torchEnabled = true
             _torchStrengthLevel.value = clamped
             refreshAllStates()
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "setTorchStrength: non-fatal failure", t)
         }
     }
 
@@ -849,7 +860,8 @@ class SystemControlStateRepository private constructor(private val appContext: C
         }
         try {
             appContext.startActivity(nearby)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "openNearbyDevices: non-fatal failure", t)
             launchSettingsIntent(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
         }
     }
@@ -862,7 +874,8 @@ class SystemControlStateRepository private constructor(private val appContext: C
         }
         try {
             appContext.startActivity(controls)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "openSmartThings: non-fatal failure", t)
             val homeApp = appContext.packageManager.getLaunchIntentForPackage("com.google.android.apps.chromecast.app")
                 ?: appContext.packageManager.getLaunchIntentForPackage("com.samsung.android.oneconnect")
                 ?: appContext.packageManager.getLaunchIntentForPackage("io.homeassistant.companion.android")
@@ -870,7 +883,8 @@ class SystemControlStateRepository private constructor(private val appContext: C
                 homeApp.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 try {
                     appContext.startActivity(homeApp)
-                } catch (_: Throwable) {
+                } catch (t: Throwable) {
+                    Log.w(TAG, "openSmartThings: non-fatal failure", t)
                 }
             }
         }
@@ -906,7 +920,8 @@ class SystemControlStateRepository private constructor(private val appContext: C
                 QuickTileId.SCREEN_LOCK -> false
                 QuickTileId.VPN -> isVpnActive()
             }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "isTileActive: non-fatal failure", t)
             false
         }
     }
@@ -934,7 +949,8 @@ class SystemControlStateRepository private constructor(private val appContext: C
         ) {
             val apiSsid = try {
                 cleanSsid(wifiManager?.connectionInfo?.ssid)
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "probeWifiSsidFallback: non-fatal failure", t)
                 null
             }
             if (apiSsid != null) {
@@ -1050,7 +1066,7 @@ class SystemControlStateRepository private constructor(private val appContext: C
         val v1 = Settings.Global.getInt(cr, "mobile_data1", -1)
         if (v1 >= 0) return v1 == 1
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && telephonyManager != null) {
+            if (telephonyManager != null) {
                 return telephonyManager.isDataEnabled
             }
         } catch (_: SecurityException) {
@@ -1067,7 +1083,8 @@ class SystemControlStateRepository private constructor(private val appContext: C
             val method = wifiManager?.javaClass?.getDeclaredMethod("isWifiApEnabled")
             method?.isAccessible = true
             (method?.invoke(wifiManager) as? Boolean) == true
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "isHotspotEnabled: non-fatal failure", t)
             false
         }
     }
@@ -1098,7 +1115,8 @@ class SystemControlStateRepository private constructor(private val appContext: C
             }
             try {
                 appContext.startActivity(sysUi)
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "toggleScreenRecording: non-fatal failure", t)
             }
             return
         }
@@ -1106,6 +1124,9 @@ class SystemControlStateRepository private constructor(private val appContext: C
         if (!screenRecording) {
             screenRecording = true
             refreshAllStates()
+            // /sdcard is the stable alias resolved inside the privileged shell, where the app's
+            // own Environment paths are not guaranteed to be mounted the same way.
+            @Suppress("SdCardPath")
             val outPath = "/sdcard/Movies/Stario_Rec_${System.currentTimeMillis()}.mp4"
             PersistentRootShell.execAsync(
                 "mkdir -p /sdcard/Movies && nohup screenrecord '$outPath' </dev/null >/dev/null 2>&1 &"
@@ -1126,7 +1147,8 @@ class SystemControlStateRepository private constructor(private val appContext: C
         if (lock != null && lock.isHeld) {
             try {
                 lock.release()
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "toggleCaffeine: non-fatal failure", t)
             }
             caffeineWakeLock = null
         } else if (powerManager != null) {
@@ -1173,7 +1195,8 @@ class SystemControlStateRepository private constructor(private val appContext: C
     private fun isNfcEnabled(): Boolean {
         return try {
             NfcAdapter.getDefaultAdapter(appContext)?.isEnabled == true
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "isNfcEnabled: non-fatal failure", t)
             false
         }
     }
@@ -1208,7 +1231,8 @@ class SystemControlStateRepository private constructor(private val appContext: C
                 cm.setTorchMode(camId, next)
             }
             refreshAllStates()
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "toggleTorch: non-fatal failure", t)
             torchEnabled = false
             refreshAllStates()
         }
@@ -1249,7 +1273,8 @@ class SystemControlStateRepository private constructor(private val appContext: C
                         if (lensFacing == CameraCharacteristics.LENS_FACING_BACK) break
                     }
                 }
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "resolveTorchCameraAsync: non-fatal failure", t)
             }
             if (resolved != null) {
                 torchCameraId = resolved
@@ -1259,7 +1284,8 @@ class SystemControlStateRepository private constructor(private val appContext: C
                     if (observersRegistered) {
                         try {
                             cm.registerTorchCallback(torchCallback, mainHandler)
-                        } catch (_: Throwable) {
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "resolveTorchCameraAsync: non-fatal failure", t)
                         }
                     }
                 }
@@ -1328,14 +1354,16 @@ class SystemControlStateRepository private constructor(private val appContext: C
         for (uri in observedSettingsUris) {
             try {
                 cr.registerContentObserver(uri, false, settingsObserver)
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "registerObservers: non-fatal failure", t)
             }
         }
 
         if (torchCameraId != null) {
             try {
                 cameraManager?.registerTorchCallback(torchCallback, mainHandler)
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "registerObservers: non-fatal failure", t)
             }
         }
 
@@ -1348,7 +1376,8 @@ class SystemControlStateRepository private constructor(private val appContext: C
                 NetworkRequest.Builder().build()
             }
             connectivityManager?.registerNetworkCallback(req, networkCallback)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "registerObservers: non-fatal failure", t)
         }
 
         try {
@@ -1356,7 +1385,8 @@ class SystemControlStateRepository private constructor(private val appContext: C
                 ContentResolver.SYNC_OBSERVER_TYPE_SETTINGS,
                 syncStatusObserver
             )
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "registerObservers: non-fatal failure", t)
         }
     }
 
@@ -1365,30 +1395,36 @@ class SystemControlStateRepository private constructor(private val appContext: C
         observersRegistered = false
         try {
             appContext.unregisterReceiver(systemReceiver)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "unregisterObservers: non-fatal failure", t)
         }
         try {
             appContext.unregisterComponentCallbacks(componentCallbacks)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "unregisterObservers: non-fatal failure", t)
         }
         for (uri in observedSettingsUris) {
             try {
                 appContext.contentResolver.unregisterContentObserver(settingsObserver)
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "unregisterObservers: non-fatal failure", t)
             }
         }
         try {
             cameraManager?.unregisterTorchCallback(torchCallback)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "unregisterObservers: non-fatal failure", t)
         }
         try {
             connectivityManager?.unregisterNetworkCallback(networkCallback)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "unregisterObservers: non-fatal failure", t)
         }
         syncObserverHandle?.let {
             try {
                 ContentResolver.removeStatusChangeListener(it)
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "unregisterObservers: non-fatal failure", t)
             }
         }
         syncObserverHandle = null
@@ -1403,10 +1439,7 @@ class SystemControlStateRepository private constructor(private val appContext: C
     }
 
     private fun vibrateTap() {
-        try {
-            Vibrations.getInstance().vibrate()
-        } catch (_: Throwable) {
-        }
+        Vibrations.tryVibrate()
     }
 
     private fun launchSettingsIntent(intent: Intent) {

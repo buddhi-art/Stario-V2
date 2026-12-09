@@ -14,6 +14,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import android.util.Log
+
+private const val TAG = "PersistentRootShell"
 
 /**
  * Persistent root shell manager backed by [com.topjohnwu.superuser.Shell].
@@ -144,7 +147,8 @@ object PersistentRootShell {
             if (cached != null && !cached.isRoot) {
                 cached.close()
             }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "reverify: non-fatal failure", t)
         }
         warmUp()
     }

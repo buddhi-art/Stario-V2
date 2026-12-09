@@ -118,7 +118,8 @@ public class WallpaperAnimator {
             if (zoomSpring != null) {
                 zoomSpring.cancel();
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable swallowed) {
+            Log.w(TAG, "applyZoomInternal: non-fatal failure", swallowed);
             // Window token can temporarily become invalid during transitions
         }
     }

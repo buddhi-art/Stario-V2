@@ -52,6 +52,7 @@ public class Stario extends Application {
         Shell.setDefaultBuilder(Shell.Builder.create().setTimeout(10));
     }
 
+    private static final String TAG = "Stario";
     private static final String CRASH_TIMESTAMPS_KEY = "com.stario.STARTUP_CRASH_TIMESTAMPS";
     private static final long CRASH_WINDOW_MS = 15_000L;
     private static final int CRASH_THRESHOLD = 3;
@@ -85,7 +86,8 @@ public class Stario extends Application {
                     if (nowMs >= ts && (nowMs - ts) <= windowMs) {
                         kept.add(ts);
                     }
-                } catch (NumberFormatException ignored) {
+                } catch (NumberFormatException swallowed) {
+                    Log.w(TAG, "recordAndEvaluateCrashLoop: non-fatal failure", swallowed);
                 }
             }
         }
@@ -158,12 +160,23 @@ public class Stario extends Application {
                         .putString(CRASH_TIMESTAMPS_KEY, eval.nextSerializedTimestamps);
                 if (eval.enterSafeMode) {
                     editor.putBoolean(DialogBackgroundDimmingController.LOW_SPEC_KEY, true);
-                    getSharedPreferences(Entry.ROOT).edit()
+                    // The process is about to be killed, so an asynchronous apply() would be lost;
+                    // commit() is intentional here despite the lint warning.
+                    //noinspection ApplySharedPref
+                    boolean rootReset = getSharedPreferences(Entry.ROOT).edit()
                             .putBoolean(RootManager.PREF_ROOT_REMOTE_TRANSITIONS, false)
                             .commit();
+                    if (!rootReset) {
+                        Log.e(TAG, "Could not persist root remote-transition reset during crash handling.");
+                    }
                 }
-                editor.commit();
-            } catch (Throwable ignored) {
+                //noinspection ApplySharedPref
+                if (!editor.commit()) {
+                    Log.e(TAG, "Could not persist crash-loop timestamps; safe mode may not engage.");
+                }
+            } catch (Throwable exception) {
+                // Never mask the original crash: log and fall through to the previous handler.
+                Log.e(TAG, "Crash-loop guard failed.", exception);
             }
             if (previous != null) {
                 previous.uncaughtException(thread, throwable);

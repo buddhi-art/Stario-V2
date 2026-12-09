@@ -21,13 +21,16 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.util.Log;
 
 import com.stario.launcher.Stario;
 import com.stario.launcher.exceptions.NoExistingInstanceException;
 
 public class Vibrations {
+    private static final String TAG = "Vibrations";
+
     public static final String PREFERENCE_ENTRY = "com.stario.VIBRATIONS";
-    private static Vibrations instance;
+    private static volatile Vibrations instance;
     private final SharedPreferences settings;
     private final Vibrator vibrator;
 
@@ -38,22 +41,49 @@ public class Vibrations {
 
     public static void from(Stario activity) {
         if (instance == null) {
-            instance = new Vibrations(activity);
+            synchronized (Vibrations.class) {
+                if (instance == null) {
+                    instance = new Vibrations(activity);
+                }
+            }
         }
     }
 
     public static Vibrations getInstance() throws NoExistingInstanceException {
-        if (instance == null) {
+        Vibrations current = instance;
+
+        if (current == null) {
             throw new NoExistingInstanceException(Vibrations.class);
         }
 
-        return instance;
+        return current;
+    }
+
+    /**
+     * Haptic feedback is a non-essential side effect of user interaction, so it must never be able
+     * to crash the caller. Every UI call site should use this entry point instead of
+     * {@link #getInstance()}: it stays silent until {@link #from(Stario)} has run and ignores
+     * devices without a vibrator.
+     */
+    public static void tryVibrate() {
+        Vibrations current = instance;
+
+        if (current == null) {
+            Log.w(TAG, "tryVibrate called before initialisation; ignoring haptic feedback.");
+            return;
+        }
+
+        current.vibrate();
     }
 
     public void vibrate() {
-        if (settings.getBoolean(PREFERENCE_ENTRY, true)) {
-            vibrator.vibrate(
-                    VibrationEffect.createOneShot(5, VibrationEffect.DEFAULT_AMPLITUDE));
+        try {
+            if (settings.getBoolean(PREFERENCE_ENTRY, true)) {
+                vibrator.vibrate(
+                        VibrationEffect.createOneShot(5, VibrationEffect.DEFAULT_AMPLITUDE));
+            }
+        } catch (Exception exception) {
+            Log.w(TAG, "vibrate: haptic feedback failed", exception);
         }
     }
 }

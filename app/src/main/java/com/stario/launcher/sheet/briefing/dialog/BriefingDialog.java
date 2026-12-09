@@ -195,7 +195,7 @@ public class BriefingDialog extends SheetDialogFragment {
                 return;
             }
 
-            Vibrations.getInstance().vibrate();
+            Vibrations.tryVibrate();
             Resources resources = activity.getResources();
 
             PopupMenu menu = new PopupMenu(activity);

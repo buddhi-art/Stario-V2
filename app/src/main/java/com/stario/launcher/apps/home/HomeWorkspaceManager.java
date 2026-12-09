@@ -44,12 +44,14 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import android.util.Log;
 
 /**
  * Persistent store for pinned apps and folders placed directly on the home screen,
  * plus home screen icon label and size preferences.
  */
 public final class HomeWorkspaceManager {
+    private static final String TAG = "HomeWorkspaceManager";
     public static final String PREF_WORKSPACE_ITEMS = "com.stario.HOME_WORKSPACE_ITEMS";
     public static final String PREF_WORKSPACE_VISIBLE = "com.stario.HOME_WORKSPACE_VISIBLE";
     public static final String PREF_HOME_SHOW_LABELS = "com.stario.HOME_SHOW_LABELS";
@@ -601,7 +603,8 @@ public final class HomeWorkspaceManager {
                     result.add(new HomeItem(safeId, TYPE_FOLDER, null, safeTitle, apps));
                 }
             }
-        } catch (Exception ignored) {
+        } catch (Exception swallowed) {
+            Log.w(TAG, "parseItemsJson: non-fatal failure", swallowed);
         }
         return result;
     }

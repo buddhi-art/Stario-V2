@@ -66,7 +66,7 @@ public class RecyclerAdapter extends RecyclerView.Adapter<RecyclerAdapter.ViewHo
         viewHolder.label.setText(holder.label);
 
         viewHolder.itemView.setOnClickListener(view -> {
-            Vibrations.getInstance().vibrate();
+            Vibrations.tryVibrate();
             holder.listener.onClick(view);
 
             if (clickListener != null) {

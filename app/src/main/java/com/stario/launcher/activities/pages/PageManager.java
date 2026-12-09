@@ -487,7 +487,7 @@ public class PageManager extends ThemedActivity {
 
                 pageContainer.setHapticFeedbackEnabled(false);
                 pageContainer.setOnLongClickListener(view -> {
-                    Vibrations.getInstance().vibrate();
+                    Vibrations.tryVibrate();
 
                     ClipData dragData = new ClipData(
                             clazz.getName(),

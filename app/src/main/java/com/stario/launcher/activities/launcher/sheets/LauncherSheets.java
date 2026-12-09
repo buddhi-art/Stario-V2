@@ -34,8 +34,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
+import android.util.Log;
 
 public class LauncherSheets {
+    private static final String TAG = "LauncherSheets";
     public static final String INTENT_SHEET_CLASS_EXTRA = "com.stario.launcher.INTENT_SHEET_CLASS_EXTRA";
     public static final String ACTION_REMOVE_SHEET = "com.stario.launcher.ACTION_REMOVE_SHEET";
     public static final String ACTION_MOVE_SHEET = "com.stario.launcher.ACTION_MOVE_SHEET";
@@ -100,7 +102,8 @@ public class LauncherSheets {
         if (receiver != null) {
             try {
                 LocalBroadcastManager.getInstance(launcher).unregisterReceiver(receiver);
-            } catch (Exception ignored) {
+            } catch (Exception swallowed) {
+                Log.w(TAG, "detach: non-fatal failure", swallowed);
             }
         }
     }

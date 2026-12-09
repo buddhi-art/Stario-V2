@@ -309,7 +309,7 @@ public abstract class GlanceDialogExtension extends DialogFragment
     protected void show() {
         if (dialog != null && isEnabled() &&
                 (!dialog.isShowing() && dialog.showDialog() || (dialog.isShowing() && isHiding))) {
-            Vibrations.getInstance().vibrate();
+            Vibrations.tryVibrate();
             isHiding = false;
 
             container.post(new Runnable() {

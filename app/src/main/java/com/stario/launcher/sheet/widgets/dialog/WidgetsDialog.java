@@ -329,7 +329,7 @@ public class WidgetsDialog extends SheetDialogFragment {
                 .createView(activity.getApplicationContext(), widget.id, info);
 
         host.setOnLongClickListener(v -> {
-            Vibrations.getInstance().vibrate();
+            Vibrations.tryVibrate();
 
             PopupMenu menu = new PopupMenu(activity);
             Resources resources = getResources();

@@ -83,7 +83,7 @@ public class SearchWidget {
 
         root.setOnTouchListener(SheetsFocusController.createClickTouchListener(
                 view1 -> {
-                    Vibrations.getInstance().vibrate();
+                    Vibrations.tryVibrate();
 
                     //noinspection deprecation
                     LocalBroadcastManager.getInstance(activity)

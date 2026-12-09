@@ -114,6 +114,7 @@
                     app:carbon_cornerRadius="20dp">
 
                     <ImageView
+                        android:importantForAccessibility="no"
                         android:layout_width="24dp"
                         android:layout_height="24dp"
                         android:src="@drawable/ic_pin" />
@@ -249,6 +250,7 @@
                             android:orientation="horizontal">
 
                             <ImageView
+                                android:importantForAccessibility="no"
                                 android:layout_width="24dp"
                                 android:layout_height="24dp"
                                 android:src="@drawable/ic_icons" />
@@ -368,6 +370,7 @@
                         app:carbon_cornerRadius="5dp">
 
                         <ImageView
+                            android:importantForAccessibility="no"
                             android:layout_width="24dp"
                             android:layout_height="24dp"
                             android:src="@drawable/ic_opacity" />
@@ -483,6 +486,7 @@
                         app:carbon_cornerRadius="5dp">
 
                         <ImageView
+                            android:importantForAccessibility="no"
                             android:layout_width="24dp"
                             android:layout_height="24dp"
                             android:src="@drawable/ic_location" />

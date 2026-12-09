@@ -51,7 +51,7 @@ public final class Calendar implements GlanceViewExtension {
         date = root.findViewById(R.id.date);
 
         clickListener = (view) -> {
-            Vibrations.getInstance().vibrate();
+            Vibrations.tryVibrate();
 
             try {
                 Uri.Builder builder = CalendarContract.CONTENT_URI.buildUpon();

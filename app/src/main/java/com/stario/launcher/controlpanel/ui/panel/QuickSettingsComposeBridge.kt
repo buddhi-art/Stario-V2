@@ -2,7 +2,11 @@ package com.stario.launcher.controlpanel.ui.panel
 
 import android.app.Dialog
 import android.content.Context
+import android.os.Build
 import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowManager
+import android.util.Log
 import androidx.core.view.WindowCompat
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.MutableFloatState
@@ -15,6 +19,8 @@ import com.stario.launcher.controlpanel.data.ControlPanelDataStore
 import com.stario.launcher.controlpanel.data.PanelPullDownStyle
 import com.stario.launcher.controlpanel.data.SystemControlStateRepository
 import com.stario.launcher.controlpanel.overlay.ControlPanelHost
+
+private const val TAG = "QuickSettingsComposeBridge"
 
 /**
  * Hosts the One UI 9 Compose Control Panel inside Stario's TOP_SHEET dialog
@@ -85,6 +91,19 @@ object QuickSettingsComposeBridge {
      */
     @JvmStatic
     fun resolveStatusBarInsetPx(context: Context): Int {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val windowManager = context.getSystemService(WindowManager::class.java)
+                return windowManager.currentWindowMetrics.windowInsets
+                    .getInsetsIgnoringVisibility(WindowInsets.Type.statusBars())
+                    .top
+            } catch (_: Throwable) {
+                // Fall through to the platform dimension below.
+            }
+        }
+
+        // API 29 has no supported status-bar height query without a View.
+        @Suppress("DiscouragedApi", "InternalInsetResource")
         val resources = context.resources
         val resId = resources.getIdentifier("status_bar_height", "dimen", "android")
         return if (resId > 0) {
@@ -101,7 +120,8 @@ object QuickSettingsComposeBridge {
             val controller = WindowCompat.getInsetsController(window, window.decorView)
             controller.isAppearanceLightStatusBars = !darkPanel
             controller.isAppearanceLightNavigationBars = !darkPanel
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "applyStatusBarAppearance: non-fatal failure", t)
         }
     }
 

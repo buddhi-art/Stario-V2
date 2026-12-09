@@ -59,6 +59,7 @@ import com.stario.launcher.utils.Utils;
 
 import java.lang.ref.WeakReference;
 import java.util.WeakHashMap;
+import android.util.Log;
 
 public class AppTransitionManager {
     private static final String TAG = "AppTransitionManager";
@@ -170,7 +171,8 @@ public class AppTransitionManager {
                     try {
                         options = ActivityOptions.makeThumbnailScaleUpAnimation(
                                 sourceView, thumbnail, 0, 0);
-                    } catch (Throwable ignored) {
+                    } catch (Throwable swallowed) {
+                        Log.w(TAG, "prepareAppLaunch: non-fatal failure", swallowed);
                     }
                 }
                 if (options == null) {
@@ -182,7 +184,8 @@ public class AppTransitionManager {
                                 sourceView.getWidth(),
                                 sourceView.getHeight()
                         );
-                    } catch (Throwable ignored) {
+                    } catch (Throwable swallowed) {
+                        Log.w(TAG, "prepareAppLaunch: non-fatal failure", swallowed);
                         options = ActivityOptions.makeScaleUpAnimation(
                                 sourceView,
                                 0,
@@ -295,7 +298,8 @@ public class AppTransitionManager {
         if (sourceView != null && sourceView.getWidth() > 0 && sourceView.getHeight() > 0) {
             try {
                 return ImageUtils.toBitmap(sourceView);
-            } catch (Throwable ignored) {
+            } catch (Throwable swallowed) {
+                Log.w(TAG, "extractSourceIconBitmap: non-fatal failure", swallowed);
             }
         }
         return null;
@@ -326,7 +330,8 @@ public class AppTransitionManager {
                 canvas.drawBitmap(iconBitmap, src, dst, bmpPaint);
             }
             return thumbnail;
-        } catch (Throwable ignored) {
+        } catch (Throwable swallowed) {
+            Log.w(TAG, "createAdaptiveLaunchThumbnail: non-fatal failure", swallowed);
             return null;
         }
     }

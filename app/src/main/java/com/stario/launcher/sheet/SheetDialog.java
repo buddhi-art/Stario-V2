@@ -146,7 +146,7 @@ public abstract class SheetDialog extends PersistentFullscreenDialog {
             public void onSlide(@NonNull View sheet, float slideOffset) {
                 if (slideOffset >= 0.5f) {
                     if (wasCollapsed) {
-                        Vibrations.getInstance().vibrate();
+                        Vibrations.tryVibrate();
                     }
 
                     wasCollapsed = false;

@@ -41,6 +41,8 @@ import com.stario.launcher.themes.ThemedActivity;
 import com.stario.launcher.ui.dialogs.ActionDialog;
 import com.stario.launcher.ui.keyboard.InlineAutocompleteEditText;
 
+import java.util.Locale;
+
 public class ApplicationCustomizationDialog extends ActionDialog {
     private final LauncherApplication application;
     private final CategoryManager categoryManager;
@@ -133,8 +135,8 @@ public class ApplicationCustomizationDialog extends ActionDialog {
             String suggestion = categoryManager.getSuggestion(input);
 
             if (suggestion != null) {
-                return suggestion.substring(suggestion.toLowerCase()
-                        .indexOf(input.toLowerCase()) + input.length());
+                return suggestion.substring(suggestion.toLowerCase(Locale.ROOT)
+                        .indexOf(input.toLowerCase(Locale.ROOT)) + input.length());
             }
 
             return null;

@@ -242,7 +242,7 @@ public class Media extends GlanceDialogExtension {
                 Intent intent = packageManager.getLaunchIntentForPackage(session.getPackageName());
 
                 if (intent != null) {
-                    Vibrations.getInstance().vibrate();
+                    Vibrations.tryVibrate();
 
                     try {
                         activity.startActivity(intent,
@@ -333,7 +333,8 @@ public class Media extends GlanceDialogExtension {
         if (mediaSessionManager != null && sessionsListenerRegistered) {
             try {
                 mediaSessionManager.removeOnActiveSessionsChangedListener(sessionsChangedListener);
-            } catch (Exception ignored) {
+            } catch (Exception swallowed) {
+                Log.w(TAG, "onDestroy: non-fatal failure", swallowed);
             }
             sessionsListenerRegistered = false;
         }
@@ -522,7 +523,7 @@ public class Media extends GlanceDialogExtension {
 
         playPause.setOnClickListener(view -> {
             if (session != null) {
-                Vibrations.getInstance().vibrate();
+                Vibrations.tryVibrate();
 
                 PlaybackState playbackState = session.getPlaybackState();
 
@@ -540,7 +541,7 @@ public class Media extends GlanceDialogExtension {
 
         rewind.setOnClickListener(view -> {
             if (session != null) {
-                Vibrations.getInstance().vibrate();
+                Vibrations.tryVibrate();
 
                 session.getTransportControls().skipToPrevious();
                 markSkipUpdate();
@@ -551,7 +552,7 @@ public class Media extends GlanceDialogExtension {
 
         skip.setOnClickListener(view -> {
             if (session != null) {
-                Vibrations.getInstance().vibrate();
+                Vibrations.tryVibrate();
 
                 session.getTransportControls().skipToNext();
                 markSkipUpdate();
@@ -562,7 +563,7 @@ public class Media extends GlanceDialogExtension {
 
         forward.setOnClickListener(view -> {
             if (session != null) {
-                Vibrations.getInstance().vibrate();
+                Vibrations.tryVibrate();
 
                 PlaybackState state = session.getPlaybackState();
                 if (state != null) {

@@ -247,7 +247,8 @@ public class DialogBackgroundDimmingController
 
         try {
             activity.unregisterReceiver(batterySaverReceiver);
-        } catch (IllegalArgumentException ignored) {
+        } catch (IllegalArgumentException swallowed) {
+            Log.w(TAG, "detach: non-fatal failure", swallowed);
         }
         settings.unregisterOnSharedPreferenceChangeListener(DialogBackgroundDimmingController.this);
     }
